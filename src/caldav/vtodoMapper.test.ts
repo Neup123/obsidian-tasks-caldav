@@ -1648,3 +1648,28 @@ END:VTODO`;
     });
   });
 });
+
+describe('parent RELATED-TO mapping', () => {
+  const mapper = new VTODOMapper();
+  const base = {
+    title: 'Child', status: 'TODO' as const, dueDate: null, startDate: null,
+    scheduledDate: null, completedDate: null, priority: 'none' as const,
+    tags: [], recurrenceRule: '', body: '',
+  };
+  const parse = (data: string) => mapper.vtodoToTask({data, url: ''});
+  it('writes and reads a parent, re-parents, and removes only the parent relation', () => {
+    const fresh = mapper.taskToVTODO({...base, parentUid: 'parent-a'}, 'child');
+    expect(parse(fresh).parentUid).toBe('parent-a');
+    const withSibling = fresh.replace('END:VTODO', 'RELATED-TO;RELTYPE=SIBLING:sibling\r\nEND:VTODO');
+    const changed = mapper.taskToVTODO({...base, parentUid: 'parent-b'}, 'child', withSibling);
+    expect(parse(changed).parentUid).toBe('parent-b');
+    expect(changed).not.toContain('parent-a');
+    const detached = mapper.taskToVTODO({...base, parentUid: null}, 'child', changed);
+    expect(parse(detached).parentUid).toBeUndefined();
+    expect(detached).toContain('RELATED-TO;RELTYPE=SIBLING:sibling');
+  });
+  it('reads RFC 5545 default parent and ignores CHILD', () => {
+    const fresh = mapper.taskToVTODO(base, 'child').replace('END:VTODO', 'RELATED-TO;RELTYPE=CHILD:grandchild\r\nRELATED-TO:parent\r\nEND:VTODO');
+    expect(parse(fresh).parentUid).toBe('parent');
+  });
+});
