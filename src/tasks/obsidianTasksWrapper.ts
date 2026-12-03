@@ -1,5 +1,39 @@
 import { App, TFile } from 'obsidian';
 
+/** True when a line is a list checkbox task (any indent), e.g. "- [ ] x", "1. [x] y", or a bare "- [ ]". */
+export function isTaskLine(line: string): boolean {
+    return /^\s*(?:[-*+]|\d+[.)])\s+\[.\](?:\s|$)/.test(line);
+}
+
+function indentation(line: string): string {
+    return line.match(/^[ \t]*/)?.[0] ?? '';
+}
+
+function indentWidth(line: string): number {
+    return [...indentation(line)].reduce((width, char) => char === '\t' ? width + 4 - width % 4 : width + 1, 0);
+}
+
+function subtreeEnd(lines: string[], start: number): number {
+    const width = indentWidth(lines[start]);
+    let end = start + 1;
+    while (end < lines.length && lines[end].trim() && indentWidth(lines[end]) > width) end++;
+    return end;
+}
+
+type TaskReference = Pick<ObsidianTask, 'id' | 'originalMarkdown' | 'taskLocation'>;
+
+function locateTask(lines: string[], task: TaskReference): number {
+    const byId = task.id ? lines.findIndex(line => isTaskLine(line) && (
+        line.match(/🆔\s+(\S+)/)?.[1] === task.id ||
+        line.match(/\[id::\s*([^\]]+)\]/)?.[1].trim() === task.id
+    )) : -1;
+    if (byId >= 0) return byId;
+    const hint = task.taskLocation._lineNumber;
+    if (hint !== undefined && lines[hint]?.trim() === task.originalMarkdown.trim()) return hint;
+    return lines.findIndex(line => line.trim() === task.originalMarkdown.trim());
+}
+
+
 /**
  * Represents a task from obsidian-tasks plugin
  * Based on actual Task structure from obsidian-tasks
@@ -30,6 +64,7 @@ export interface ObsidianTask {
     cancelledDate: string | { format(fmt: string): string } | null;
     recurrence: { toText(): string } | null;
     id: string;
+    dependsOn?: string[];
     /** Native serialization (obsidian-tasks ≥ 7.x). Respects user's format settings. */
     toFileLineString?(): string;
     /** String representation of the task. */
@@ -39,6 +74,7 @@ export interface ObsidianTask {
 export interface TaskWithBody {
     task: ObsidianTask;
     body: string;
+    parentTask?: ObsidianTask | null;
 }
 
 /**
@@ -199,27 +235,92 @@ export class ObsidianTasksWrapper {
 
         // Find the task by its original markdown (don't trust line numbers from cache)
         const originalMarkdown = task.originalMarkdown;
-        const taskIndex = lines.findIndex(line => line.trim() === originalMarkdown.trim());
+        const taskIndex = locateTask(lines, task);
 
         if (taskIndex === -1) {
             throw new Error(`Could not find task in file: ${originalMarkdown}`);
         }
 
-        // Count indented note lines below the task
+        const originalIndent = indentation(lines[taskIndex]);
+
         let noteLineCount = 0;
         for (let i = taskIndex + 1; i < lines.length; i++) {
-            if (/^(?:\s{2,}|\t)- /.test(lines[i])) {
+            if (isTaskLine(lines[i])) break;
+            if (indentWidth(lines[i]) > indentWidth(lines[taskIndex]) && /^\s*- /.test(lines[i])) {
                 noteLineCount++;
             } else {
                 break;
             }
         }
 
-        // Replace the task line + any note lines with new content
-        const newLines = newContent.split('\n');
+        const newLines = newContent.split('\n').map(l => originalIndent + l.slice(Math.min(indentation(newContent).length, indentation(l).length)));
         lines.splice(taskIndex, 1 + noteLineCount, ...newLines);
 
         // Write back to file
+        await this.app.vault.modify(file, lines.join('\n'));
+    }
+
+    /**
+     * Insert a child task line indented one level under `parentTask`,
+     * placed after the parent's body lines and any existing subtasks.
+     */
+    async insertSubtask(parentTask: TaskReference, childMarkdown: string): Promise<void> {
+        const filePath = parentTask.taskLocation.path;
+        const file = this.app.vault.getAbstractFileByPath(filePath);
+        if (!file || !(file instanceof TFile)) {
+            throw new Error(`File not found: ${filePath}`);
+        }
+
+        const content = await this.app.vault.read(file);
+        const lines = content.split('\n');
+        const parentIndex = locateTask(lines, parentTask);
+        if (parentIndex === -1) {
+            throw new Error(`Could not find parent in file: ${parentTask.originalMarkdown}`);
+        }
+
+        const parentIndent = indentation(lines[parentIndex]);
+        const childIndent = parentIndent + (parentIndent.includes('\t') ? '\t' : '    ');
+        const insertAt = subtreeEnd(lines, parentIndex);
+
+        const childLines = childMarkdown.split('\n').map(l => childIndent + l);
+        lines.splice(insertAt, 0, ...childLines);
+        await this.app.vault.modify(file, lines.join('\n'));
+    }
+
+    /** Move a task and its entire indented subtree within its existing note. */
+    async reparentTaskInVault(task: TaskReference, parent: TaskReference | null): Promise<void> {
+        const path = task.taskLocation.path;
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (!(file instanceof TFile)) throw new Error(`File not found: ${path}`);
+        if (parent && parent.taskLocation.path !== path) throw new Error('Cannot structurally reparent across notes');
+        const lines = (await this.app.vault.read(file)).split('\n');
+        const start = locateTask(lines, task);
+        if (start < 0) throw new Error(`Could not find task ${task.id} in ${path}`);
+        const end = subtreeEnd(lines, start);
+        const oldIndent = indentation(lines[start]);
+        let destination: number;
+        let newIndent = '';
+        if (parent) {
+            const index = locateTask(lines, parent);
+            if (index < 0 || (index >= start && index < end)) throw new Error('Invalid subtask parent');
+            destination = subtreeEnd(lines, index);
+            const parentIndent = indentation(lines[index]);
+            newIndent = parentIndent + (parentIndent.includes('\t') ? '\t' : '    ');
+        } else {
+            if (!oldIndent) return;
+            // Place an outdented task after the surrounding top-level list item,
+            // not between its siblings (which would inadvertently reparent them).
+            let root = start;
+            for (let i = start - 1; i >= 0 && lines[i].trim(); i--) {
+                if (indentWidth(lines[i]) < indentWidth(lines[root])) root = i;
+                if (indentWidth(lines[root]) === 0) break;
+            }
+            destination = subtreeEnd(lines, root);
+        }
+        const moved = lines.splice(start, end - start).map(line =>
+            newIndent + line.slice(Math.min(oldIndent.length, indentation(line).length)));
+        if (destination >= end) destination -= end - start;
+        lines.splice(destination, 0, ...moved);
         await this.app.vault.modify(file, lines.join('\n'));
     }
 
@@ -366,17 +467,33 @@ export class ObsidianTasksWrapper {
                 const content = await this.app.vault.read(file);
                 const lines = content.split('\n');
 
-                for (const task of fileTasks) {
-                    const lineIndex = lines.findIndex(
-                        line => line.trim() === task.originalMarkdown.trim()
-                    );
-                    if (lineIndex === -1) {
+                // A structural parent must enclose the child in its list subtree.
+                const lineOf = (t: ObsidianTask) => locateTask(lines, t);
+                const indentOf = (idx: number) => idx < 0 ? -1 : indentWidth(lines[idx]);
+
+                const located = fileTasks
+                    .map(task => ({ task, line: lineOf(task) }))
+                    .sort((a, b) => a.line - b.line);
+
+                for (let i = 0; i < located.length; i++) {
+                    const { task, line } = located[i];
+                    if (line === -1) {
                         result.push({ task, body: '' });
                         continue;
                     }
-
-                    const body = this.extractBodyFromFile(content, lineIndex);
-                    result.push({ task, body });
+                    const myIndent = indentOf(line);
+                    let parentTask: ObsidianTask | null = null;
+                    for (let j = i - 1; j >= 0; j--) {
+                        if (located[j].line !== -1 && indentOf(located[j].line) < myIndent && subtreeEnd(lines, located[j].line) > line) {
+                            parentTask = located[j].task;
+                            break;
+                        }
+                    }
+                    result.push({
+                        task,
+                        body: this.extractBodyFromFile(content, line),
+                        ...(parentTask ? { parentTask } : {}),
+                    });
                 }
             } catch (error) {
                 console.error(`[ObsidianTasksWrapper] Failed to read file for body: ${filePath}`, error);
@@ -390,20 +507,37 @@ export class ObsidianTasksWrapper {
     }
 
     /**
-     * Filter task inputs by sync tag.
-     * Keeps only tasks whose tags include the given sync tag (case-insensitive).
-     * Returns all inputs when syncTag is empty or undefined.
+     * Keeps tasks that carry the sync tag, or whose nearest ancestor chain (via parentTask, within `inputs`) carries it — so untagged subtasks of a tagged parent are synced.
+     * If a task's parentTask is not present in `inputs`, ancestry is truncated there: the task is kept only if it carries the tag itself.
+     * Returns all inputs unchanged when syncTag is empty/undefined.
      */
     filterByTag(inputs: TaskWithBody[], syncTag?: string): TaskWithBody[] {
         if (!syncTag || syncTag.trim() === '') return inputs;
 
         const tagLower = syncTag.toLowerCase().replace(/^#/, '');
-        return inputs.filter(({ task }) => {
-            if (!task.tags || task.tags.length === 0) return false;
-            return task.tags.some((tag: string) =>
-                tag.toLowerCase().replace(/^#/, '') === tagLower
-            );
-        });
+        const hasOwnTag = (task: ObsidianTask) =>
+            !!task.tags && task.tags.some(t => t.toLowerCase().replace(/^#/, '') === tagLower);
+
+        const byTask = new Map<ObsidianTask, TaskWithBody>(inputs.map(i => [i.task, i]));
+        const byId = new Map(inputs.filter(i => i.task.id).map(i => [i.task.id, i]));
+
+        const eligible = new Map<ObsidianTask, boolean>();
+        const isEligible = (input: TaskWithBody): boolean => {
+            const cached = eligible.get(input.task);
+            if (cached !== undefined) return cached;
+            // parentTask cycles cannot arise from loadBodies (parents resolve
+            // within one file in line order); this guard only prevents infinite
+            // recursion if inputs are ever built differently. A cycle member is
+            // treated as ineligible.
+            eligible.set(input.task, false); // cycle guard
+            const parentInput = input.parentTask ? byTask.get(input.parentTask) : undefined;
+            const dependencies = (input.task.dependsOn ?? []).map(id => byId.get(id));
+            const result = hasOwnTag(input.task) || dependencies.some(dep => dep && isEligible(dep)) || (parentInput ? isEligible(parentInput) : false);
+            eligible.set(input.task, result);
+            return result;
+        };
+
+        return inputs.filter(isEligible);
     }
 
     /**
@@ -416,8 +550,9 @@ export class ObsidianTasksWrapper {
         const noteLines: string[] = [];
 
         for (let i = taskLineIndex + 1; i < lines.length; i++) {
-            const match = lines[i].match(/^(?:\s{2,}|\t)- (.*)$/);
-            if (!match) break;
+            if (isTaskLine(lines[i])) break;
+            const match = lines[i].match(/^\s*- (.*)$/);
+            if (!match || indentWidth(lines[i]) <= indentWidth(lines[taskLineIndex])) break;
             noteLines.push(match[1]);
         }
 

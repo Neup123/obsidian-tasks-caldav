@@ -49,7 +49,12 @@ export class CalDAVAdapter {
       if (!caldavId) continue;
 
       const uid = idMapping.caldavUidToTaskId[caldavId] ?? '';
-      tasks.push(this.toCommonTask(vtodo, uid));
+      const task = this.toCommonTask(vtodo, uid);
+      if (task.parentUid) {
+        task.caldavParentId = task.parentUid;
+        task.parentUid = idMapping.caldavUidToTaskId[task.parentUid] ?? task.parentUid;
+      }
+      tasks.push(task);
     }
 
     return tasks;
@@ -101,10 +106,12 @@ export class CalDAVAdapter {
   async applyChanges(changes: SyncChange[], idMapping: IdMapping, onApplied?: () => void): Promise<void> {
     for (const change of changes) {
       const caldavUID = this.resolveCaldavUid(change.task.uid, idMapping);
+      const parentUid = change.task.parentUid;
+      const task = { ...change.task, parentUid: parentUid ? this.resolveCaldavUid(parentUid, idMapping) : parentUid };
 
       switch (change.type) {
         case 'create': {
-          const vtodoData = this.fromCommonTask(change.task, caldavUID);
+          const vtodoData = this.fromCommonTask(task, caldavUID);
           await this.client.createVTODO(vtodoData, caldavUID);
           break;
         }
@@ -114,7 +121,7 @@ export class CalDAVAdapter {
             console.error(`[CalDAVAdapter] VTODO ${caldavUID} not found for update, skipping`);
             continue;
           }
-          const newData = this.fromCommonTask(change.task, caldavUID, existing.data);
+          const newData = this.fromCommonTask(task, caldavUID, existing.data);
           await this.client.updateVTODO(existing, newData);
           break;
         }
@@ -125,7 +132,7 @@ export class CalDAVAdapter {
             continue;
           }
           const completedTask: CommonTask = {
-            ...change.task,
+            ...task,
             recurrenceRule: '',
           };
           const newData = this.fromCommonTask(completedTask, caldavUID, existing.data);

@@ -34,6 +34,7 @@ export class ObsidianMapper {
       tags: this.cleanTags(task.tags || []),
       recurrenceRule: task.recurrence ? this.extractRecurrenceRule(task.recurrence) : '',
       body,
+      ...(task.dependsOn?.length ? { dependsOn: [...task.dependsOn] } : {}),
     };
   }
 
@@ -84,6 +85,7 @@ export class ObsidianMapper {
       }
     }
 
+    if (task.dependsOn?.length) line += ` ⛔ ${task.dependsOn.join(',')}`;
     line += ` 🆔 ${task.uid}`;
 
     line += this.trailingTagSuffix(syncTagName, globalFilterName);
@@ -123,6 +125,7 @@ export class ObsidianMapper {
       }
     }
 
+    if (task.dependsOn?.length) line += ` [dependsOn:: ${task.dependsOn.join(',')}]`;
     line += ` [id:: ${task.uid}]`;
 
     line += this.trailingTagSuffix(syncTagName, globalFilterName);
