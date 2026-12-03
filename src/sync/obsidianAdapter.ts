@@ -31,6 +31,8 @@ export class ObsidianAdapter {
 	// Every task ID in the vault (not just this calendar's), so generated IDs
 	// can never collide with a task another calendar or filter owns (#115).
 	private usedIds = new Set<string>();
+	private structuralParents = new Map<string, string>();
+	private currentParents = new Map<string, string | null>();
 
 	constructor(
 		wrapper: ObsidianTasksWrapper,
@@ -91,9 +93,17 @@ export class ObsidianAdapter {
 	): CommonTask[] {
 		const tasks: CommonTask[] = [];
 		this.tasksById = new Map();
+		this.structuralParents.clear();
+		this.currentParents.clear();
+		const ids = new Map<ObsidianTask, string>();
+		for (const { task } of inputs) {
+			const id = extractId(task);
+			if (id) this.usedIds.add(id);
+		}
+		for (const { task } of inputs) ids.set(task, extractId(task) ?? generateTaskId(this.usedIds));
 
 		for (const { task, body } of inputs) {
-			const taskId = extractId(task) ?? generateTaskId(this.usedIds);
+			const taskId = ids.get(task)!;
 			this.tasksById.set(taskId, task);
 			const common = this.mapper.toCommonTask(task, taskId, body);
 
@@ -107,6 +117,26 @@ export class ObsidianAdapter {
 			tasks.push(common);
 		}
 
+		const known = new Set(tasks.map(task => task.uid));
+		for (const { task, parentTask } of inputs) {
+			const id = ids.get(task)!;
+			const structural = parentTask ? ids.get(parentTask) : undefined;
+			if (structural) this.structuralParents.set(id, structural);
+			// Explicit dependencies take precedence over indentation; CalDAV has
+			// one conventional parent, so choose the first eligible dependency.
+			const explicit = task.dependsOn?.find(dep => dep !== id && known.has(dep));
+			this.currentParents.set(id, explicit ?? structural ?? null);
+		}
+		for (const common of tasks) {
+			const parent = this.currentParents.get(common.uid) ?? null;
+			const seen = new Set([common.uid]);
+			let cursor = parent;
+			while (cursor && !seen.has(cursor)) {
+				seen.add(cursor);
+				cursor = this.currentParents.get(cursor) ?? null;
+			}
+			common.parentUid = cursor ? null : parent;
+		}
 		return tasks;
 	}
 
@@ -129,24 +159,31 @@ export class ObsidianAdapter {
 
 		// used by the create and update cases; the complete case delegates serialisation to obsidian-tasks
 		const { format, globalFilter } = await this.wrapper.getTasksPluginConfig();
-		for (const change of changes) {
+		const references = new Map(this.tasksById);
+		for (const change of this.orderCreatesParentFirst(changes)) {
 			try {
 				switch (change.type) {
 					case "create": {
 						// change.task.uid is already the stable local task ID,
 						// minted and mapped at discovery by the sync engine.
+						const parent = change.task.parentUid ? references.get(change.task.parentUid) ?? this.wrapper.findTaskById(change.task.parentUid) : null;
+						const payload = parent || !change.task.parentUid ? change.task : { ...change.task, dependsOn: [change.task.parentUid] };
 						const markdown = this.mapper.toMarkdown(
-							change.task,
+							payload,
 							this.settings.syncTag,
 							format,
 							globalFilter,
 						);
 
-						await this.wrapper.createTask(
-							markdown,
-							this.settings.newTasksDestination,
-							this.settings.newTasksSection,
-						);
+						if (parent) await this.wrapper.insertSubtask(parent, markdown);
+						else await this.wrapper.createTask(markdown, this.settings.newTasksDestination, this.settings.newTasksSection);
+						// The Tasks cache need not refresh during a batch. A stable ID
+						// and file path suffice to locate a freshly written parent.
+						references.set(change.task.uid, {
+							id: change.task.uid,
+							originalMarkdown: markdown.split('\n')[0],
+							taskLocation: { path: parent?.taskLocation.path ?? this.settings.newTasksDestination },
+						} as ObsidianTask);
 						break;
 					}
 
@@ -159,8 +196,25 @@ export class ObsidianAdapter {
 						// startDate (🛫) is local-only and never syncs; carry the
 						// vault's value so a CalDAV rewrite doesn't erase it.
 						const localStart = this.mapper.toCommonTask(existingTask, change.task.uid).startDate;
+						const previousParent = this.currentParents.get(change.task.uid) ?? null;
+						const nextParent = change.task.parentUid ?? null;
+						const parent = nextParent ? references.get(nextParent) ?? this.wrapper.findTaskById(nextParent) : null;
+						const structural = this.structuralParents.get(change.task.uid) ?? null;
+						const sameNote = parent?.taskLocation.path === existingTask.taskLocation.path;
+						let dependsOn = [...(existingTask.dependsOn ?? [])];
+						if (previousParent !== nextParent) {
+							dependsOn = dependsOn.filter(id => id !== previousParent);
+							if (nextParent && (!sameNote || existingTask.dependsOn?.includes(previousParent ?? ''))) {
+								dependsOn = [nextParent, ...dependsOn.filter(id => id !== nextParent)];
+								if (structural) await this.wrapper.reparentTaskInVault(existingTask, null);
+							} else if (sameNote && parent) {
+								await this.wrapper.reparentTaskInVault(existingTask, parent);
+							} else if (structural) {
+								await this.wrapper.reparentTaskInVault(existingTask, null);
+							}
+						}
 						const markdown = this.mapper.toMarkdown(
-							{ ...change.task, startDate: localStart },
+							{ ...change.task, startDate: localStart, dependsOn },
 							this.settings.syncTag,
 							format,
 							globalFilter,
@@ -260,6 +314,22 @@ export class ObsidianAdapter {
 	 * Look up the original ObsidianTask by its assigned ID.
 	 * Used by SyncEngine for mapping resolution after sync.
 	 */
+	private orderCreatesParentFirst(changes: SyncChange[]): SyncChange[] {
+		const creates = changes.filter(c => c.type === 'create');
+		const byUid = new Map(creates.map(c => [c.task.uid, c]));
+		const visited = new Set<string>();
+		const ordered: SyncChange[] = [];
+		const visit = (change: SyncChange) => {
+			if (visited.has(change.task.uid)) return;
+			visited.add(change.task.uid);
+			const parent = change.task.parentUid ? byUid.get(change.task.parentUid) : undefined;
+			if (parent) visit(parent);
+			ordered.push(change);
+		};
+		for (const change of creates) visit(change);
+		return [...ordered, ...changes.filter(c => c.type !== 'create')];
+	}
+
 	findOriginalTask(uid: string): ObsidianTask | undefined {
 		return this.tasksById.get(uid);
 	}

@@ -756,6 +756,48 @@ More content`;
         });
     });
 
+    describe('subtask hierarchy', () => {
+        it('reads notes without absorbing child checkboxes or sibling notes', () => {
+            const content = '- [ ] Parent\n\t- Note\n\t- [ ] Child\n\t\t- Child note\n\t- [ ] Sibling';
+            expect(wrapper.extractBodyFromFile(content, 0)).toBe('Note');
+            expect(wrapper.extractBodyFromFile(content, 2)).toBe('Child note');
+        });
+
+        it('keeps child and grandchild when editing an indented parent', async () => {
+            jest.clearAllMocks();
+            const file = new MockTFile('test.md');
+            const task = createMockTask({id: 'child', originalMarkdown: '\t- [ ] Old 🆔 child'});
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(file);
+            mockApp.vault.read.mockResolvedValue('- [ ] Parent\n\t- [ ] Old 🆔 child\n\t\t- Note\n\t\t- [ ] Grandchild\n\t- [ ] Sibling');
+            await wrapper.updateTaskInVault(task, '- [ ] Edited 🆔 child\n    - New note');
+            expect(mockApp.vault.modify).toHaveBeenCalledWith(file,
+                '- [ ] Parent\n\t- [ ] Edited 🆔 child\n\t    - New note\n\t\t- [ ] Grandchild\n\t- [ ] Sibling');
+        });
+
+        it('moves a subtree between parents and then outdents without moving siblings', async () => {
+            jest.clearAllMocks();
+            const file = new MockTFile('test.md');
+            let content = '- [ ] A 🆔 a\n    - [ ] Child 🆔 child\n        - [ ] Grandchild\n    - [ ] Sibling\n- [ ] B 🆔 b';
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(file);
+            mockApp.vault.read.mockImplementation(async () => content);
+            mockApp.vault.modify.mockImplementation(async (_file: unknown, value: string) => { content = value; });
+            const child = createMockTask({id: 'child', originalMarkdown: '    - [ ] Child 🆔 child'});
+            const parent = createMockTask({id: 'b', originalMarkdown: '- [ ] B 🆔 b'});
+            await wrapper.reparentTaskInVault(child, parent);
+            expect(content).toBe('- [ ] A 🆔 a\n    - [ ] Sibling\n- [ ] B 🆔 b\n    - [ ] Child 🆔 child\n        - [ ] Grandchild');
+            await wrapper.reparentTaskInVault(child, null);
+            expect(content).toBe('- [ ] A 🆔 a\n    - [ ] Sibling\n- [ ] B 🆔 b\n- [ ] Child 🆔 child\n    - [ ] Grandchild');
+        });
+
+        it('inherits eligibility through a dependency in another note', () => {
+            const parent = createMockTask({id: 'a', tags: ['#sync']});
+            const child = createMockTask({id: 'b', dependsOn: ['a'], taskLocation: {path: 'other.md'}});
+            const outside = createMockTask({id: 'c', dependsOn: ['missing']});
+            expect(wrapper.filterByTag([{task: parent, body: ''}, {task: child, body: ''}, {task: outside, body: ''}], 'sync')
+                .map(input => input.task.id)).toEqual(['a', 'b']);
+        });
+    });
+
     describe('extractId', () => {
         it('should return task.id when present', () => {
             const task = createMockTask({ id: 'from-field' });
