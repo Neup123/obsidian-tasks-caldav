@@ -94,6 +94,9 @@ export class SyncEngine {
 
 			this.completePulledIdentities(applicable, idMapping);
 			this.healUnmappedVaultMatches(caldavTasks, obsidianTasks, idMapping);
+			for (const task of caldavTasks) {
+				if (task.caldavParentId) task.parentUid = idMapping.caldavUidToTaskId[task.caldavParentId] ?? task.caldavParentId;
+			}
 
 			const progress: SyncProgress = {
 				pullDone: 0,
@@ -364,9 +367,10 @@ export class SyncEngine {
 	 * persisted copy is both dead weight and a leak of server identity.
 	 */
 	private forBaseline(task: CommonTask): CommonTask {
-		if (task.caldavId === undefined) return task;
 		const copy = { ...task };
 		delete copy.caldavId;
+		delete copy.caldavParentId;
+		delete copy.dependsOn;
 		return copy;
 	}
 
