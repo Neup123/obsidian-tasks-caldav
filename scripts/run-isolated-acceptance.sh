@@ -1,6 +1,7 @@
 #!/bin/sh
 # Use only the synthetic services on the compose network. Do not publish ports.
 set -u
+failed=0
 run() {
   name="$1"
   shift
@@ -9,6 +10,7 @@ run() {
   printf '\n%s EXIT=%s\n' "$name" "$result"
   grep -E '^Test Suites:|^Tests:|^Time:|^FAIL |^Jest:|src/(sync|tasks|caldav) +[|]' "/tmp/$name.log" || true
   if [ "$result" -ne 0 ]; then
+    failed=1
     tail -100 "/tmp/$name.log"
   fi
 }
@@ -37,6 +39,6 @@ wait_ready "$CALDAV_TEST_VIKUNJA_URL/api/v1/info" && run VIKUNJA npm run test:e2
 wait_ready "$CALDAV_TEST_NEXTCLOUD_URL/status.php" && run NEXTCLOUD npm run test:e2e:nextcloud
 wait_ready "$CALDAV_TEST_BAIKAL_URL/admin/" && run BAIKAL npm run test:e2e:baikal
 run FULL npm test -- --runInBand
-echo ACCEPTANCE_FINISHED
+echo ACCEPTANCE_FINISHED_STATUS=$failed
 # Keep the synthetic runner available briefly to retrieve terminal evidence.
 exec sleep 3600

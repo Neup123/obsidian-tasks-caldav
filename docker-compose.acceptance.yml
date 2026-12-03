@@ -4,6 +4,7 @@ services:
     environment:
       # Disable authentication for testing
       RADICALE_AUTH__TYPE: none
+      RADICALE_RIGHTS__TYPE: owner_only
     tmpfs:
       - /data
     healthcheck:
