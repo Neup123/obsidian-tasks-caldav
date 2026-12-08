@@ -29,3 +29,29 @@ Tests have been authored; results are pending. No real vault, Tasks.org client o
 production calendar is certified. Upstream #99 vault-side deletion remains
 out of scope. Multiple explicit parents are represented by the first eligible
 dependency; the others remain in the vault.
+
+## Acceptance execution record (2026-12-08)
+
+- At c7ddf630: build exit 0; unit exit 0 (23 suites, 560 tests passed).
+  Unit command disables enforced coverage thresholds; measured lines/branches:
+  sync 96.71/87.08, tasks 90.93/83.15, CalDAV 85.76/78.53.
+  Lint exit 1 (3 test-code errors). Radicale core: 23 suites passed, 3
+  failed; 560 tests passed, 34 failed at MKCALENDAR HTTP 401 setup.
+- 7195f815 corrected lint and adjusted synthetic Radicale rights; Coolify
+  deployment mltmfzshkbhcyd2k8glnfxpc failed at npm ci, before tests.
+- d322a1c47e9c683160ae5dac6e992d4967d21c8a restored .npmrc to the Docker
+  image before npm ci and made server readiness failures count against
+  acceptance. Coolify deployment dnu3jelwyvcqwxbitev8d0oa reached terminal
+  status failed at 2026-12-08T22:01:25Z: "Deployment failed: Server is not
+  functional." No build or test results were produced for this revision.
+  Sole Coolify server reports is_reachable=false and is_usable=false;
+  non-installing validation was requested. No GitHub push or pull_request
+  workflow runs were returned for d322a1c. Local git clone fails DNS and
+  the execution environment has no Docker or cached npm dependencies.
+- All previous test applications were read back as exited:unhealthy.
+
+**Acceptance remains blocked**, not passed. The previous measured coverage
+is not enforced coverage for the corrected revision. Resume by rerunning
+all four backend suites, full Jest coverage, build and lint, and WDIO if
+available, against the corrected revision in an isolated environment.
+Draft PR #2 stays open against integration; do not merge on this evidence.
