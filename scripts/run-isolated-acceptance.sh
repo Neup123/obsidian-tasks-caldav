@@ -34,10 +34,10 @@ console.error('NOT READY', url);
 process.exit(1);
 JS
 }
-wait_ready "$CALDAV_TEST_RADICALE_URL/.web/" && run RADICALE npm run test:e2e:radicale
-wait_ready "$CALDAV_TEST_VIKUNJA_URL/api/v1/info" && run VIKUNJA npm run test:e2e:vikunja
-wait_ready "$CALDAV_TEST_NEXTCLOUD_URL/status.php" && run NEXTCLOUD npm run test:e2e:nextcloud
-wait_ready "$CALDAV_TEST_BAIKAL_URL/admin/" && run BAIKAL npm run test:e2e:baikal
+wait_ready "$CALDAV_TEST_RADICALE_URL/.web/" && run RADICALE npm run test:e2e:radicale || failed=1
+wait_ready "$CALDAV_TEST_VIKUNJA_URL/api/v1/info" && run VIKUNJA npm run test:e2e:vikunja || failed=1
+wait_ready "$CALDAV_TEST_NEXTCLOUD_URL/status.php" && run NEXTCLOUD npm run test:e2e:nextcloud || failed=1
+wait_ready "$CALDAV_TEST_BAIKAL_URL/admin/" && run BAIKAL npm run test:e2e:baikal || failed=1
 run FULL npm test -- --runInBand
 echo ACCEPTANCE_FINISHED_STATUS=$failed
 # Keep the synthetic runner available briefly to retrieve terminal evidence.
