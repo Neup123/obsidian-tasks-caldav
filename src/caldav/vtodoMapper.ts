@@ -44,7 +44,7 @@ export class VTODOMapper {
    * @param existingData The untouched server VTODO body on the update/complete
    *   path. When present the plugin mutates only its own properties on the
    *   parsed component tree and lets every foreign property and sub-component
-   *   (VALARM, RELATED-TO, X-*, VTIMEZONE, …) pass through verbatim. When
+   *   (VALARM, non-parent RELATED-TO, X-*, VTIMEZONE, …) pass through verbatim. When
    *   absent a fresh VTODO is built from scratch.
    * @returns VTODO iCalendar string
    */
@@ -113,6 +113,32 @@ export class VTODOMapper {
     vtodo.updatePropertyWithValue('priority', this.mapPriorityToVTODO(task.priority));
     this.applyRecurrence(vtodo, task.recurrenceRule);
     this.applyCategories(vtodo, task.tags);
+    this.applyParent(vtodo, task.parentUid);
+  }
+
+  /** Undefined leaves a foreign parent untouched; null explicitly detaches. */
+  private applyParent(vtodo: ICAL.Component, parentUid: string | null | undefined): void {
+    if (parentUid === undefined) return;
+    for (const property of vtodo.getAllProperties('related-to')) {
+      if (this.isParentRelation(property)) vtodo.removeProperty(property);
+    }
+    if (parentUid) {
+      const property = new ICAL.Property('related-to', vtodo);
+      property.setParameter('reltype', 'PARENT');
+      property.setValue(parentUid);
+      vtodo.addProperty(property);
+    }
+  }
+
+  private isParentRelation(property: ICAL.Property): boolean {
+    const relation = property.getParameter('reltype');
+    return !relation || String(relation).toUpperCase() === 'PARENT';
+  }
+
+  private extractParent(vtodo: ICAL.Component): string | undefined {
+    const parent = vtodo.getAllProperties('related-to').find(p => this.isParentRelation(p));
+    const value = parent?.getFirstValue();
+    return typeof value === 'string' && value ? value : undefined;
   }
 
   private setOrRemove(vtodo: ICAL.Component, name: string, value: string): void {
@@ -209,6 +235,7 @@ export class VTODOMapper {
     // clients) move into tags[], so corrupted tasks heal instead of gaining
     // a duplicate tag on every sync — issue #114.
     const summary = this.stringValue(component, 'summary');
+    const parentUid = this.extractParent(component);
 
     return {
       title: stripInlineTags(summary) || 'Untitled Task',
@@ -221,6 +248,7 @@ export class VTODOMapper {
       recurrenceRule: this.extractRecurrence(component),
       tags: this.dedupeTags([...this.extractCategories(component), ...extractInlineTags(summary)]),
       body: this.stripObsidianLinks(this.stringValue(component, 'description')),
+      ...(parentUid ? { parentUid } : {}),
     };
   }
 
