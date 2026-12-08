@@ -155,6 +155,21 @@ Indented bullet points below a task are synced as the VTODO DESCRIPTION field:
 
 These notes round-trip to/from CalDAV clients like Thunderbird or Tasks.org.
 
+### Subtasks
+
+Indent a checkbox below a synced task, or add a Tasks dependency referencing a
+synced parent's task ID (including a parent in a different note). Both create
+a VTODO parent relationship. A child inherits eligibility from a synced parent.
+Changing indentation or the dependency changes the relationship; removing the
+parent detaches it. Server-created children are nested under a known parent;
+cross-note reparenting uses the Tasks dependency field to keep the child in its
+existing note. An explicit eligible dependency takes precedence over indentation;
+if multiple dependencies are present, the first eligible one represents the
+single CalDAV parent. Other dependencies stay local. Cycles are not exported.
+Completion does not cascade.
+
+For upgrade and validation, see [Subtask acceptance](docs/subtask-acceptance.md).
+
 ## Troubleshooting
 
 ### Sync reports success but nothing changes
@@ -208,3 +223,7 @@ See [CLAUDE.md](CLAUDE.md) for architecture details and testing guidelines.
 ## License
 
 MIT
+
+### Alternative task source (Abyss Tasks)
+
+In settings, choose Auto-detect, Obsidian Tasks, or Abyss Tasks (API v1, tested contract from 2.4.0). Auto prefers Obsidian Tasks when both are enabled. Abyss uses a consistent paginated snapshot and native revision-bound status mutations. Time is a floating wall-clock time on the scheduled date or due date. Duration is DURATION when DTSTART exists without DUE; otherwise X-OBSIDIAN-DURATION preserves the estimate without violating RFC 5545. Time without a date uses X-OBSIDIAN-TIME. See [Abyss acceptance](docs/abyss-acceptance.md).

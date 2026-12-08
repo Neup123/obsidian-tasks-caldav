@@ -386,6 +386,17 @@ class CalDAVSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl)
+			.setName('Task source')
+			.setDesc('Auto uses Obsidian Tasks when both plugins are enabled; select Abyss Tasks to use its API and extended time fields.')
+			.addDropdown(dropdown => dropdown.addOption('auto', 'Auto-detect').addOption('tasks', 'Obsidian Tasks').addOption('abyss', 'Abyss Tasks')
+				.setValue(this.plugin.settings.taskSource ?? 'auto')
+				.onChange(async value => {
+					if (value !== 'auto' && value !== 'tasks' && value !== 'abyss') return;
+					this.plugin.settings.taskSource = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
 			.setName('New tasks destination')
 			.setDesc('File where new calendar tasks will be added')
 			.addText(text => text

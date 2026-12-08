@@ -13,9 +13,12 @@ export function tasksEqual(a: CommonTask, b: CommonTask): boolean {
     a.dueDate === b.dueDate &&
     a.scheduledDate === b.scheduledDate &&
     a.completedDate === b.completedDate &&
+    (a.timeOfDay ?? null) === (b.timeOfDay ?? null) &&
+    (a.durationMinutes ?? null) === (b.durationMinutes ?? null) &&
     a.priority === b.priority &&
     a.recurrenceRule === b.recurrenceRule &&
     a.body === b.body &&
+    (a.parentUid ?? null) === (b.parentUid ?? null) &&
     a.tags.length === b.tags.length &&
     a.tags.every((tag, i) => tag === b.tags[i])
   );
