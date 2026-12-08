@@ -12,6 +12,11 @@ export interface CommonTask {
   // Absent on Obsidian-sourced tasks.
   caldavId?: string;
   title: string;
+  /** Abyss-only wall-clock time and estimated duration; undefined means unmanaged. */
+  timeOfDay?: string | null;
+  durationMinutes?: number | null;
+  /** Local checkbox symbol for custom Abyss statuses; never participates in diff. */
+  statusSymbol?: string;
   status: TaskStatus;
   dueDate: string | null;       // 'YYYY-MM-DD'
   startDate: string | null;     // 'YYYY-MM-DD'

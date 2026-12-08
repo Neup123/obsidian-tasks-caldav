@@ -196,6 +196,12 @@ export class ObsidianAdapter {
 						// startDate (🛫) is local-only and never syncs; carry the
 						// vault's value so a CalDAV rewrite doesn't erase it.
 						const localStart = this.mapper.toCommonTask(existingTask, change.task.uid).startDate;
+						let writeTarget = existingTask;
+						if (existingTask.abyssSource && this.mapper.toCommonTask(existingTask, change.task.uid).status !== change.task.status) {
+							const result = await this.wrapper.applyAbyssStatus(existingTask, change.task.status);
+							if (!result.task) throw new Error('Abyss status transition changed task identity; reconcile before rewriting');
+							writeTarget = result.task;
+						}
 						const previousParent = this.currentParents.get(change.task.uid) ?? null;
 						const nextParent = change.task.parentUid ?? null;
 						const parent = nextParent ? references.get(nextParent) ?? this.wrapper.findTaskById(nextParent) : null;
@@ -214,13 +220,13 @@ export class ObsidianAdapter {
 							}
 						}
 						const markdown = this.mapper.toMarkdown(
-							{ ...change.task, startDate: localStart, dependsOn },
+							{ ...change.task, startDate: localStart, dependsOn, ...(writeTarget.abyssSource ? {statusSymbol: writeTarget.status.configuration.symbol} : {}) },
 							this.settings.syncTag,
 							format,
 							globalFilter,
 						);
 						await this.wrapper.updateTaskInVault(
-							existingTask,
+							writeTarget,
 							markdown,
 						);
 						break;
@@ -232,6 +238,11 @@ export class ObsidianAdapter {
 							this.wrapper.findTaskById(change.task.uid);
 						if (!existingTask) continue;
 
+						if (existingTask.abyssSource) {
+							const outcome = await this.wrapper.applyAbyssStatus(existingTask, 'DONE', true);
+							if (outcome.nextId) completionRemappings.push({oldTaskId: change.task.uid, newTaskId: outcome.nextId});
+							break;
+						}
 						const toggleFn = this.wrapper.getToggleCommand();
 						if (!toggleFn) {
 							throw new Error('obsidian-tasks API not available for task completion');
@@ -268,7 +279,7 @@ export class ObsidianAdapter {
 						break;
 				}
 			} catch (error) {
-				if (change.type === "complete") throw error;
+				if (change.type === "complete" || this.wrapper.usesAbyss?.()) throw error;
 				console.error(
 					`Failed to apply ${change.type} for task ${change.task.uid}:`,
 					error,

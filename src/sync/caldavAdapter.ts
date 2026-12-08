@@ -19,6 +19,8 @@ export class CalDAVAdapter {
     this.mapper = mapper ?? new VTODOMapper();
   }
 
+  setExtendedFields(enabled: boolean): void { this.mapper.setExtendedFields(enabled); }
+
   /**
    * Full pipeline: connect → fetch → normalize → filter → strip identifier.
    * Returns CommonTasks with the configured caldavCategory removed from

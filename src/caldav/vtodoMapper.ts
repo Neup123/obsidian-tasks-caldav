@@ -36,6 +36,8 @@ const RECUR_DESIGN = (ICAL.design.icalendar.value as Record<string, RecurValueDe
  * component — never from a sibling VTIMEZONE or a nested VALARM.
  */
 export class VTODOMapper {
+  private extendedFields = false;
+  setExtendedFields(enabled: boolean): void { this.extendedFields = enabled; }
   /**
    * Convert a CommonTask to a VTODO iCalendar string.
    *
@@ -107,8 +109,19 @@ export class VTODOMapper {
     // DUE and DTSTART carry the plugin's date-only values; DTSTART is the
     // scheduled date (⏳) that CalDAV clients plan by. The start date (🛫) has
     // no CalDAV counterpart and never syncs.
-    this.applyDate(vtodo, 'due', task.dueDate);
-    this.applyDate(vtodo, 'dtstart', task.scheduledDate);
+    const managedTime = task.timeOfDay !== undefined;
+    this.applyDate(vtodo, 'due', task.dueDate, managedTime && !task.scheduledDate ? task.timeOfDay : undefined);
+    this.applyDate(vtodo, 'dtstart', task.scheduledDate, managedTime ? task.timeOfDay : undefined);
+    if (managedTime) this.setOrRemove(vtodo, 'x-obsidian-time', !task.scheduledDate && !task.dueDate ? task.timeOfDay ?? '' : '');
+    if (task.durationMinutes !== undefined) {
+      vtodo.removeAllProperties('duration');
+      vtodo.removeAllProperties('x-obsidian-duration');
+      if (task.durationMinutes && task.durationMinutes > 0) {
+        // RFC 5545 VTODO permits DUE or DURATION, not both; DURATION requires DTSTART.
+        if (task.scheduledDate && !task.dueDate) vtodo.updatePropertyWithValue('duration', ICAL.Duration.fromSeconds(task.durationMinutes * 60));
+        else vtodo.updatePropertyWithValue('x-obsidian-duration', String(task.durationMinutes));
+      }
+    }
     this.applyCompletion(vtodo, task.completedDate);
     vtodo.updatePropertyWithValue('priority', this.mapPriorityToVTODO(task.priority));
     this.applyRecurrence(vtodo, task.recurrenceRule);
@@ -169,7 +182,7 @@ export class VTODOMapper {
    * VTIMEZONE rule's DTSTART cannot be picked up. A date-only or absent existing
    * value is written as VALUE=DATE; removing the date removes the property.
    */
-  private applyDate(vtodo: ICAL.Component, name: string, date: string | null): void {
+  private applyDate(vtodo: ICAL.Component, name: string, date: string | null, clock?: string | null): void {
     if (!date) {
       vtodo.removeAllProperties(name);
       return;
@@ -177,17 +190,30 @@ export class VTODOMapper {
 
     const existing = vtodo.getFirstProperty(name);
     const existingTime = existing?.getFirstValue();
+    if (clock === null) {
+      vtodo.removeAllProperties(name);
+      vtodo.updatePropertyWithValue(name, this.toDateValue(date));
+      return;
+    }
     if (existing && existingTime instanceof ICAL.Time && !existingTime.isDate) {
       const [year, month, day] = date.split('-').map(Number);
       existingTime.year = year;
       existingTime.month = month;
       existingTime.day = day;
+      if (clock) {
+        const [hour, minute] = clock.split(':').map(Number);
+        existingTime.hour = hour; existingTime.minute = minute; existingTime.second = 0;
+      }
       existing.setValue(existingTime);
       return;
     }
 
     vtodo.removeAllProperties(name);
-    vtodo.updatePropertyWithValue(name, this.toDateValue(date));
+    if (clock) {
+      const [year, month, day] = date.split('-').map(Number);
+      const [hour, minute] = clock.split(':').map(Number);
+      vtodo.updatePropertyWithValue(name, ICAL.Time.fromData({year, month, day, hour, minute, second: 0, isDate: false}));
+    } else vtodo.updatePropertyWithValue(name, this.toDateValue(date));
   }
 
   /**
@@ -248,6 +274,7 @@ export class VTODOMapper {
       recurrenceRule: this.extractRecurrence(component),
       tags: this.dedupeTags([...this.extractCategories(component), ...extractInlineTags(summary)]),
       body: this.stripObsidianLinks(this.stringValue(component, 'description')),
+      ...(this.extendedFields ? this.readExtendedFields(component) : {}),
       ...(parentUid ? { parentUid } : {}),
     };
   }
@@ -283,6 +310,14 @@ export class VTODOMapper {
   private stringValue(component: ICAL.Component, name: string): string {
     const value = component.getFirstPropertyValue(name);
     return value === null ? '' : String(value);
+  }
+
+  private readExtendedFields(component: ICAL.Component): {timeOfDay: string | null; durationMinutes: number | null} {
+    const date = component.getFirstPropertyValue('dtstart') ?? component.getFirstPropertyValue('due');
+    const duration = component.getFirstPropertyValue('duration');
+    const minutes = duration instanceof ICAL.Duration ? duration.toSeconds() / 60 : Number(this.stringValue(component, 'x-obsidian-duration'));
+    const clock = date instanceof ICAL.Time && !date.isDate ? this.pad(date.hour, 2) + ':' + this.pad(date.minute, 2) : this.stringValue(component, 'x-obsidian-time');
+    return {timeOfDay: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock) ? clock : null, durationMinutes: Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null};
   }
 
   /** A date-only ICAL.Time from a 'YYYY-MM-DD' string, emitted as VALUE=DATE. */

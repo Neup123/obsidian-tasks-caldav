@@ -46,11 +46,13 @@ export class SyncEngine {
 	private storage: SyncStorage;
 	private caldavAdapter: CalDAVAdapter;
 	private obsidianAdapter: ObsidianAdapter;
+	private taskWrapper: ObsidianTasksWrapper;
 
 	constructor(app: App, calendar: CalendarMapping, settings: CalDAVSettings) {
 		this.calendar = calendar;
 		this.settings = settings;
-		const wrapper = new ObsidianTasksWrapper(app);
+		const wrapper = new ObsidianTasksWrapper(app, settings.taskSource ?? 'auto');
+		this.taskWrapper = wrapper;
 		this.storage = new SyncStorage(app, storageIdForCalendar(calendar));
 		this.caldavAdapter = new CalDAVAdapter(
 			new CalDAVClientDirect(calendar),
@@ -67,9 +69,10 @@ export class SyncEngine {
 
 	async initialize(): Promise<boolean> {
 		if (!this.obsidianAdapter.isReady()) {
-			new Notice("Tasks plugin required for sync");
+			new Notice("Enable the selected task source (Obsidian Tasks or Abyss Tasks) to sync");
 			return false;
 		}
+		this.caldavAdapter.setExtendedFields(this.taskWrapper.usesAbyss?.() ?? false);
 		await this.storage.initialize();
 		return true;
 	}

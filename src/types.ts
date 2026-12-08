@@ -1,3 +1,5 @@
+import type { TaskSource } from './tasks/taskSource';
+
 export type SyncDirection = 'bidirectional' | 'pull' | 'push';
 
 export interface CalendarMapping {
@@ -27,6 +29,7 @@ export interface CalendarMapping {
 
 export interface CalDAVSettings {
   calendars: CalendarMapping[];
+  taskSource?: TaskSource;
   syncInterval: number;
   newTasksDestination: string;
   newTasksSection?: string;
@@ -52,6 +55,7 @@ export interface CalDAVSettings {
 
 export const DEFAULT_CALDAV_SETTINGS: CalDAVSettings = {
   calendars: [],
+  taskSource: 'auto',
   syncInterval: 5,
   newTasksDestination: 'Inbox.md',
   newTasksSection: undefined,

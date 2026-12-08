@@ -1,4 +1,7 @@
 import { App, TFile } from 'obsidian';
+import { chooseTaskSource, TaskSource } from './taskSource';
+import { AbyssTaskSource, isAbyssProvider } from './abyssTaskSource';
+import type { TaskStatus } from '../sync/types';
 
 /** True when a line is a list checkbox task (any indent), e.g. "- [ ] x", "1. [x] y", or a bare "- [ ]". */
 export function isTaskLine(line: string): boolean {
@@ -39,6 +42,9 @@ function locateTask(lines: string[], task: TaskReference): number {
  * Based on actual Task structure from obsidian-tasks
  */
 export interface ObsidianTask {
+    abyssSource?: boolean;
+    timeOfDay?: string | null;
+    durationMinutes?: number | null;
     description: string;
     status: {
         configuration: {
@@ -92,8 +98,18 @@ export class ObsidianTasksWrapper {
     private app: App;
     private tasksPlugin: ObsidianTasksPlugin | null = null;
 
-    constructor(app: App) {
+    private abyss: AbyssTaskSource | null = null;
+    private abyssCache: ObsidianTask[] = [];
+
+    constructor(app: App, private preference: TaskSource = 'auto') {
         this.app = app;
+    }
+
+    usesAbyss(): boolean { return this.abyss !== null; }
+
+    async applyAbyssStatus(task: ObsidianTask, status: TaskStatus, completion = false): Promise<{task?: ObsidianTask; nextId?: string}> {
+        if (!this.abyss) throw new Error('Abyss source is not active');
+        return this.abyss.setStatus(task, status, completion);
     }
 
     /**
@@ -107,7 +123,21 @@ export class ObsidianTasksWrapper {
         const plugin = appWithPlugins.plugins.plugins['obsidian-tasks-plugin'] as
             ObsidianTasksPlugin | undefined;
 
-        if (!plugin || typeof plugin.getTasks !== 'function') {
+        const candidate = appWithPlugins.plugins.plugins['abyss-tasks'];
+        const selected = chooseTaskSource(this.preference, !!plugin && typeof plugin.getTasks === 'function', isAbyssProvider(candidate));
+        this.tasksPlugin = null;
+        this.abyss = null;
+        if (selected === 'abyss' && isAbyssProvider(candidate)) {
+            this.abyss = new AbyssTaskSource(candidate, async (path, line) => {
+                const file = this.app.vault.getAbstractFileByPath(path);
+                if (!(file instanceof TFile)) throw new Error('Abyss task file not found: ' + path);
+                const raw = (await this.app.vault.read(file)).split('\n')[line];
+                if (!raw || !isTaskLine(raw)) throw new Error('Abyss source line changed: ' + path);
+                return raw;
+            });
+            return true;
+        }
+        if (selected !== 'tasks' || !plugin) {
             console.error('obsidian-tasks plugin not found or getTasks() method unavailable');
             return false;
         }
@@ -120,13 +150,14 @@ export class ObsidianTasksWrapper {
      * Check if task manager is ready
      */
     isReady(): boolean {
-        return this.tasksPlugin !== null;
+        return this.tasksPlugin !== null || this.abyss !== null;
     }
 
     /**
      * Get all tasks from obsidian-tasks cache
      */
     getAllTasks(): ObsidianTask[] {
+        if (this.abyss) return this.abyssCache;
         if (!this.tasksPlugin) {
             console.error('Task manager not initialized');
             return [];
@@ -417,6 +448,7 @@ export class ObsidianTasksWrapper {
      * Groups tasks by file to avoid re-reading the same file multiple times.
      */
     async getAllTasksWithBody(): Promise<TaskWithBody[]> {
+        if (this.abyss) this.abyssCache = await this.abyss.list();
         return this.loadBodies(this.getAllTasks());
     }
 
@@ -595,6 +627,7 @@ export class ObsidianTasksWrapper {
      */
     async getTasksPluginConfig(): Promise<{ format: 'emoji' | 'dataview'; globalFilter: string }> {
         const defaults = { format: 'emoji' as const, globalFilter: '' };
+        if (this.abyss) return defaults;
         const appWithPlugins = this.app as App & {
             plugins: { plugins: Record<string, { loadData?: () => Promise<unknown> }> };
         };
