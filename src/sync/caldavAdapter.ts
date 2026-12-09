@@ -1,3 +1,4 @@
+import type { ObsidianLinkFormat } from '../utils/obsidianDescriptionLink';
 import { CommonTask, SyncChange } from './types';
 import { VTODOMapper, CalendarObject } from '../caldav/vtodoMapper';
 import { CalDAVClient } from '../caldav/calDAVClientDirect';
@@ -18,6 +19,8 @@ export class CalDAVAdapter {
     this.caldavCategory = caldavCategory;
     this.mapper = mapper ?? new VTODOMapper();
   }
+
+  setLinkFormat(format: ObsidianLinkFormat): void { this.mapper.setLinkFormat(format); }
 
   setExtendedFields(enabled: boolean): void { this.mapper.setExtendedFields(enabled); }
 

@@ -1,3 +1,4 @@
+import type { ObsidianLinkFormat } from './utils/obsidianDescriptionLink';
 import type { TaskSource } from './tasks/taskSource';
 import type { NotesCleaning } from './utils/outboundText';
 
@@ -39,6 +40,7 @@ export interface CalDAVSettings {
   syncCompletedTasks: boolean;
   deleteBehavior: 'ask' | 'deleteCalDAV' | 'deleteObsidian' | 'keepBoth';
   includeObsidianLink: boolean;
+  obsidianLinkFormat?: ObsidianLinkFormat;
   notesCleaning?: NotesCleaning;
   showAutoSyncNotifications: boolean;
   /**
@@ -66,6 +68,7 @@ export const DEFAULT_CALDAV_SETTINGS: CalDAVSettings = {
   syncCompletedTasks: false,
   deleteBehavior: 'ask',
   includeObsidianLink: false,
+  obsidianLinkFormat: 'raw',
   notesCleaning: 'markdown',
   showAutoSyncNotifications: false,
 };

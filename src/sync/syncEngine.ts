@@ -74,6 +74,7 @@ export class SyncEngine {
 			return false;
 		}
 		this.caldavAdapter.setExtendedFields(this.taskWrapper.usesAbyss?.() ?? false);
+		this.caldavAdapter.setLinkFormat(this.settings.obsidianLinkFormat ?? 'raw');
 		await this.storage.initialize();
 		return true;
 	}

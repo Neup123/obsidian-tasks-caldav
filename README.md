@@ -231,3 +231,7 @@ In settings, choose Auto-detect, Obsidian Tasks, or Abyss Tasks (API v1, tested 
 ### CalDAV text format
 
 Titles sent to CalDAV are projected to plain text. Wiki/Markdown links contribute readable labels; the vault keeps its authored syntax when IDs are assigned or unrelated server fields change. In settings, **CalDAV notes format** defaults to Keep standard Markdown (remove wiki links, highlights, comments and block IDs); Plain text removes common standard Markdown too; Unchanged preserves notes. Code examples are treated as literal text. See [text format acceptance](docs/text-format-acceptance.md).
+
+### Obsidian description links
+
+Enable Include Obsidian link in synced tasks, then select Markdown link at end to append `[Open in Obsidian](obsidian://...)` after a blank line. Raw URL (legacy) remains the default. The separate VTODO URL property is unchanged. Generated links are stripped on pull; changes to the setting apply on the next task write, not a bulk rewrite.

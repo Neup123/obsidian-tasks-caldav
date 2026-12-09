@@ -1,3 +1,4 @@
+import { buildLinkedDescription, stripGeneratedLinks, ObsidianLinkFormat } from '../utils/obsidianDescriptionLink';
 /**
  * Represents a CalDAV calendar object (VTODO)
  */
@@ -36,6 +37,8 @@ const RECUR_DESIGN = (ICAL.design.icalendar.value as Record<string, RecurValueDe
  * component — never from a sibling VTIMEZONE or a nested VALARM.
  */
 export class VTODOMapper {
+  private linkFormat: ObsidianLinkFormat = 'raw';
+  setLinkFormat(format: ObsidianLinkFormat): void { this.linkFormat = format; }
   private extendedFields = false;
   setExtendedFields(enabled: boolean): void { this.extendedFields = enabled; }
   /**
@@ -472,15 +475,10 @@ export class VTODOMapper {
   }
 
   private buildDescription(body: string, obsidianUrl?: string): string {
-    if (!obsidianUrl && !body) return '';
-    if (!obsidianUrl) return body;
-    if (!body) return obsidianUrl;
-    return `${obsidianUrl}\n\n${body}`;
+    return buildLinkedDescription(body, obsidianUrl, this.linkFormat);
   }
 
   private stripObsidianLinks(body: string): string {
-    const lines = body.split('\n');
-    const filtered = lines.filter(line => !line.match(/^obsidian:\/\/open\?vault=/));
-    return filtered.join('\n').replace(/^\n+/, '');
+    return stripGeneratedLinks(body);
   }
 }

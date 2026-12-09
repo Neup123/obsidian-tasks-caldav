@@ -440,6 +440,17 @@ class CalDAVSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl)
+			.setName('Obsidian description link format')
+			.setDesc('When links are enabled, choose the existing raw URL at the beginning or a Markdown link in a separate paragraph at the end. Applies on the next task write.')
+			.addDropdown(dropdown => dropdown.addOption('raw', 'Raw URL (legacy)').addOption('markdown', 'Markdown link at end')
+				.setValue(this.plugin.settings.obsidianLinkFormat ?? 'raw')
+				.onChange(async value => {
+					if (value !== 'raw' && value !== 'markdown') return;
+					this.plugin.settings.obsidianLinkFormat = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
 			.setName('Show automatic sync notifications')
 			.setDesc('Show progress notices when sync runs automatically in the background. Manual sync and errors always notify.')
 			.addToggle(toggle => toggle
