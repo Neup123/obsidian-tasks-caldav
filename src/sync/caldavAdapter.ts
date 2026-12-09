@@ -2,6 +2,7 @@ import { CommonTask, SyncChange } from './types';
 import { VTODOMapper, CalendarObject } from '../caldav/vtodoMapper';
 import { CalDAVClient } from '../caldav/calDAVClientDirect';
 import { IdMapping } from '../types';
+import type { TaskText } from './caldavText';
 import {
   injectTagIdentifier,
   normalizeTagIdentifier,
@@ -17,6 +18,13 @@ export class CalDAVAdapter {
     this.client = client;
     this.caldavCategory = caldavCategory;
     this.mapper = mapper ?? new VTODOMapper();
+  }
+
+  projectText(task: CommonTask): TaskText { return this.mapper.projectText(task); }
+
+  private writtenText(data: string): TaskText {
+    const { title, body } = this.mapper.vtodoToTask({ data, url: '' });
+    return { title, body };
   }
 
   /**
@@ -98,7 +106,8 @@ export class CalDAVAdapter {
    * Apply a set of sync changes to the CalDAV server.
    * `onApplied` is called after each change is processed.
    */
-  async applyChanges(changes: SyncChange[], idMapping: IdMapping, onApplied?: () => void): Promise<void> {
+  async applyChanges(changes: SyncChange[], idMapping: IdMapping, onApplied?: () => void): Promise<Map<string, TaskText>> {
+    const written = new Map<string, TaskText>();
     for (const change of changes) {
       const caldavUID = this.resolveCaldavUid(change.task.uid, idMapping);
 
@@ -106,6 +115,7 @@ export class CalDAVAdapter {
         case 'create': {
           const vtodoData = this.fromCommonTask(change.task, caldavUID);
           await this.client.createVTODO(vtodoData, caldavUID);
+          written.set(change.task.uid, this.writtenText(vtodoData));
           break;
         }
         case 'update': {
@@ -116,6 +126,7 @@ export class CalDAVAdapter {
           }
           const newData = this.fromCommonTask(change.task, caldavUID, existing.data);
           await this.client.updateVTODO(existing, newData);
+          written.set(change.task.uid, this.writtenText(newData));
           break;
         }
         case 'complete': {
@@ -130,6 +141,7 @@ export class CalDAVAdapter {
           };
           const newData = this.fromCommonTask(completedTask, caldavUID, existing.data);
           await this.client.updateVTODO(existing, newData);
+          written.set(change.task.uid, this.writtenText(newData));
           break;
         }
         case 'delete': {
@@ -141,6 +153,7 @@ export class CalDAVAdapter {
       }
       onApplied?.();
     }
+    return written;
   }
 
   private filterByCategory(tasks: CommonTask[]): CommonTask[] {

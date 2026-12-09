@@ -59,6 +59,7 @@ Open Settings → Tasks CalDAV Sync. Add one or more calendars, each with:
 | Setting | Description |
 |---------|-------------|
 | **Sync direction** | Bidirectional (default), pull from server only, or push to server only — see [Sync direction](#sync-direction) below. |
+| **Outgoing notes format** | Markdown (default) removes Obsidian-only markup and retains standard Markdown; Plain text also removes standard Markdown formatting. Applies on subsequent outbound writes for this calendar. |
 | **Obsidian tag** | Only Obsidian tasks with this tag are pushed to the server. Leave empty to push every task. |
 | **Server category** | Only server tasks with this `CATEGORIES` value are pulled into Obsidian. Leave empty to pull every task (useful when some clients — such as the iOS Reminders app — can't set categories). |
 | **Calendar URL** | The CalDAV collection URL. Paste it directly, or use **Browse calendars** to discover and pick one. |
@@ -155,7 +156,7 @@ Indented bullet points below a task are synced as the VTODO DESCRIPTION field:
     - Pack list
 ```
 
-These notes round-trip to/from CalDAV clients like Thunderbird or Tasks.org.
+These notes round-trip to/from CalDAV clients like Thunderbird or Tasks.org. Outgoing titles are plain text. Wikilink aliases become readable text, highlights and comments are cleaned, and notes retain standard Markdown unless the calendar uses Plain text. Plain text also forces the optional generated Obsidian link to be a bare URL. Authored vault markup is kept in the local baseline; no bulk rewrite is performed when the format changes.
 
 ## Troubleshooting
 

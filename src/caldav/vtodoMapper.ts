@@ -10,6 +10,7 @@ export interface CalendarObject {
 import ICAL from 'ical.js';
 import { CommonTask } from '../sync/types';
 import { extractInlineTags, stripInlineTags } from '../utils/inlineTags';
+import { notesFormat, projectCaldavText, type NotesFormat, type TaskText } from '../sync/caldavText';
 
 /** Fields returned by vtodoToTask — everything except uid, which is extracted separately */
 type VTODOTaskFields = Omit<CommonTask, 'uid'>;
@@ -36,7 +37,16 @@ const RECUR_DESIGN = (ICAL.design.icalendar.value as Record<string, RecurValueDe
  * component — never from a sibling VTIMEZONE or a nested VALARM.
  */
 export class VTODOMapper {
-  constructor(private readonly obsidianLinkMarkdown = false) {}
+  private readonly format: NotesFormat;
+
+  constructor(private readonly obsidianLinkMarkdown = false, format?: NotesFormat) {
+    this.format = notesFormat(format);
+  }
+
+  projectText(task: TaskText): TaskText {
+    const text = projectCaldavText(task, this.format);
+    return { title: stripInlineTags(text.title) || 'Untitled Task', body: this.stripObsidianLinks(text.body) };
+  }
   /**
    * Convert a CommonTask to a VTODO iCalendar string.
    *
@@ -50,9 +60,10 @@ export class VTODOMapper {
    * @returns VTODO iCalendar string
    */
   taskToVTODO(task: Omit<CommonTask, 'uid'>, uid: string, existingData?: string): string {
+    const projected = { ...task, ...projectCaldavText(task, this.format) };
     return existingData
-      ? this.mergeIntoExisting(task, existingData)
-      : this.buildFreshVTODO(task, uid);
+      ? this.mergeIntoExisting(projected, existingData)
+      : this.buildFreshVTODO(projected, uid);
   }
 
   private buildFreshVTODO(task: Omit<CommonTask, 'uid'>, uid: string): string {
@@ -412,7 +423,7 @@ export class VTODOMapper {
   private buildDescription(body: string, obsidianUrl?: string): string {
     if (!obsidianUrl && !body) return '';
     if (!obsidianUrl) return body;
-    const link = this.obsidianLinkMarkdown ? `[Open in Obsidian](<${obsidianUrl}>)` : obsidianUrl;
+    const link = this.obsidianLinkMarkdown && this.format === 'markdown' ? `[Open in Obsidian](<${obsidianUrl}>)` : obsidianUrl;
     return body ? `${body}\n\n${link}` : link;
   }
 

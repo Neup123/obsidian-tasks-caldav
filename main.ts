@@ -1,5 +1,6 @@
 import { App, Editor, Notice, Platform, Plugin, PluginSettingTab, Setting } from 'obsidian';
 import { CalDAVSettings, CalendarMapping, SyncDirection } from './src/types';
+import { notesFormat } from './src/sync/caldavText';
 import { describeIncompleteCalendar } from './src/utils/calendarConfig';
 import { calendarLabel } from './src/utils/calendarLabel';
 import { loadSettingsFrom, resolveSettings } from './src/utils/settingsLoader';
@@ -491,6 +492,18 @@ class CalDAVSettingTab extends PluginSettingTab {
 					calendar.syncDirection = value as SyncDirection;
 					await this.plugin.saveSettings();
 					this.display();
+				}));
+
+		new Setting(containerEl)
+			.setName('Outgoing notes format')
+			.setDesc('Keep standard Markdown, or send plain text to clients that do not render it. Obsidian-only markup is removed in both modes.')
+			.addDropdown(dropdown => dropdown
+				.addOption('markdown', 'Markdown')
+				.addOption('plain', 'Plain text')
+				.setValue(notesFormat(calendar.notesFormat))
+				.onChange(async value => {
+					calendar.notesFormat = notesFormat(value);
+					await this.plugin.saveSettings();
 				}));
 
 		new Setting(containerEl)

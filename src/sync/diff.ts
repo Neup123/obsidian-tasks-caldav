@@ -1,5 +1,7 @@
 import { CommonTask, Changeset, SyncChange, Conflict, ConflictStrategy } from './types';
 import { detectRecurrenceCompletion } from '../caldav/recurrenceDetector';
+import { serverBaseline, restoreUnchangedVaultText } from './textBaseline';
+import type { TaskText } from './caldavText';
 
 /**
  * Compare two CommonTasks for equality across all synced fields.
@@ -58,6 +60,7 @@ export function diff(
   caldav: CommonTask[],
   baseline: CommonTask[],
   strategy: ConflictStrategy,
+  projectText?: (task: CommonTask) => TaskText,
 ): Changeset {
   const obsidianByUid = new Map(obsidian.map(t => [t.uid, t]));
   const caldavByUid = new Map(caldav.map(t => [caldavKey(t), t]));
@@ -88,10 +91,11 @@ export function diff(
     if (obs && cal && base) {
       // Task exists in all three — check for changes
       const obsChanged = !tasksEqual(obs, base);
-      const calChanged = !tasksEqual(cal, base);
+      const calChanged = !tasksEqual(cal, serverBaseline(base));
+      const incoming = restoreUnchangedVaultText(cal, base);
 
       if (obsChanged && calChanged) {
-        if (tasksEqual(obs, cal)) {
+        if (tasksEqual(obs, cal) || (projectText && tasksEqual({ ...obs, ...projectText(obs) }, cal))) {
           // Convergent edit: both sides arrived at the same value, nothing to do.
           // Baseline catches up on the next successful sync.
           continue;
@@ -100,7 +104,7 @@ export function diff(
         if (strategy === 'obsidian-wins') {
           toCalDAV.push({ type: resolveChangeType(obs, base), task: obs, previousVersion: base });
         } else {
-          toObsidian.push({ type: resolveChangeType(cal, base), task: cal, previousVersion: base });
+          toObsidian.push({ type: resolveChangeType(cal, base), task: incoming, previousVersion: base });
         }
         conflicts.push({
           uid,
@@ -111,7 +115,7 @@ export function diff(
       } else if (obsChanged) {
         toCalDAV.push({ type: resolveChangeType(obs, base), task: obs, previousVersion: base });
       } else if (calChanged) {
-        toObsidian.push({ type: resolveChangeType(cal, base), task: cal, previousVersion: base });
+        toObsidian.push({ type: resolveChangeType(cal, base), task: incoming, previousVersion: base });
       }
       // Neither changed — no-op
 
@@ -132,6 +136,7 @@ export function diff(
       toCalDAV.push({ type: 'delete', task: cal });
 
     } else if (obs && cal && !base) {
+      if (projectText && !tasksEqual(obs, cal) && tasksEqual({ ...obs, ...projectText(obs) }, cal)) continue;
       // Both sides have it but no baseline — treat as new from both sides
       // This can happen on first sync. Use strategy to pick winner.
       if (strategy === 'obsidian-wins') {

@@ -1,3 +1,5 @@
+import type { TaskText } from './caldavText';
+
 export type TaskStatus = 'TODO' | 'DONE' | 'CANCELLED';
 export type TaskPriority = 'none' | 'lowest' | 'low' | 'medium' | 'high' | 'highest';
 
@@ -21,6 +23,8 @@ export interface CommonTask {
   tags: string[];               // without # prefix
   recurrenceRule: string;       // RRULE string or ''
   body: string;                 // multi-line body text, '' = no body
+  /** Baseline only: server text when different from the authored vault text. */
+  caldavText?: TaskText;
   // Outbound-only: set by ObsidianAdapter when includeObsidianLink is enabled.
   // Never populated on inbound, and must not participate in diff equality.
   obsidianUrl?: string;

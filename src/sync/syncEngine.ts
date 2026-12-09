@@ -5,6 +5,8 @@ import { SyncStorage } from "../storage/syncStorage";
 import { CalDAVSettings, CalendarMapping, IdMapping, SyncDirection } from "../types";
 import { CalDAVAdapter } from "./caldavAdapter";
 import { VTODOMapper } from "../caldav/vtodoMapper";
+import { sameTaskText, type TaskText } from "./caldavText";
+import { withServerText } from "./textBaseline";
 import { ObsidianAdapter } from "./obsidianAdapter";
 import { diff } from "./diff";
 import { applicableChanges } from "./applicableChanges";
@@ -56,7 +58,7 @@ export class SyncEngine {
 		this.caldavAdapter = new CalDAVAdapter(
 			new CalDAVClientDirect(calendar),
 			calendar.caldavCategory,
-			new VTODOMapper(settings.obsidianLinkMarkdown === true),
+			new VTODOMapper(settings.obsidianLinkMarkdown === true, calendar.notesFormat),
 		);
 		this.obsidianAdapter = new ObsidianAdapter(wrapper, {
 			syncTag: calendar.obsidianTag,
@@ -89,7 +91,7 @@ export class SyncEngine {
 			const obsidianTasks = await this.obsidianAdapter.fetchTasks();
 			const baseline = this.getOrSeedBaseline(obsidianTasks, caldavTasks, idMapping);
 
-			const changeset = diff(obsidianTasks, caldavTasks, baseline, this.conflictStrategy());
+			const changeset = diff(obsidianTasks, caldavTasks, baseline, this.conflictStrategy(), task => this.caldavAdapter.projectText(task));
 			const applicable = applicableChanges(changeset, this.direction());
 
 			if (dryRun) return this.buildResult(applicable, obsidianTasks, caldavTasks, baseline, true, showProgress);
@@ -116,7 +118,7 @@ export class SyncEngine {
 			// keeps the identities, so the retry converges on the same UIDs
 			// instead of minting new ones and duplicating tasks.
 			await this.obsidianAdapter.writeBackIds(obsidianTasks);
-			await this.caldavAdapter.applyChanges(
+			const writtenText = await this.caldavAdapter.applyChanges(
 				applicable.toCalDAV,
 				idMapping,
 				() => {
@@ -126,7 +128,7 @@ export class SyncEngine {
 			);
 
 			this.updateIdMapping(idMapping, completionRemappings, applicable);
-			this.persistState(obsidianTasks, caldavTasks, applicable, idMapping);
+			this.persistState(obsidianTasks, caldavTasks, applicable, idMapping, writtenText);
 			await this.storage.save();
 
 			return this.buildResult(applicable, obsidianTasks, caldavTasks, baseline, false, showProgress);
@@ -189,8 +191,12 @@ export class SyncEngine {
 		const baseline: CommonTask[] = [];
 
 		for (const taskId of Object.keys(idMapping.taskIdToCaldavUid)) {
-			const task = obsidianByUid.get(taskId) ?? caldavByUid.get(taskId);
-			if (task) baseline.push(task);
+			const local = obsidianByUid.get(taskId);
+			const server = caldavByUid.get(taskId);
+			const task = local ?? server;
+			if (!task) continue;
+			const matchingProjection = local && server && sameTaskText(this.caldavAdapter.projectText(local), server);
+			baseline.push(withServerText(task, matchingProjection ? server : undefined));
 		}
 
 		return baseline;
@@ -313,10 +319,11 @@ export class SyncEngine {
 		caldavTasks: CommonTask[],
 		changeset: { toObsidian: SyncChange[]; toCalDAV: SyncChange[] },
 		idMapping: IdMapping,
+		writtenText: ReadonlyMap<string, TaskText>,
 	): void {
 		this.storage.setIdMapping(idMapping);
 		this.storage.setBaseline(
-			this.computeNewBaseline(obsidianTasks, caldavTasks, changeset),
+			this.computeNewBaseline(obsidianTasks, caldavTasks, changeset, writtenText),
 		);
 		this.storage.updateLastSyncTime();
 	}
@@ -325,6 +332,7 @@ export class SyncEngine {
 		obsidianTasks: CommonTask[],
 		caldavTasks: CommonTask[],
 		changeset: { toObsidian: SyncChange[]; toCalDAV: SyncChange[] },
+		writtenText: ReadonlyMap<string, TaskText>,
 	): CommonTask[] {
 		const baselineMap = new Map<string, CommonTask>();
 
@@ -357,7 +365,10 @@ export class SyncEngine {
 			}
 		}
 
-		return Array.from(baselineMap.values()).map((task) => this.forBaseline(task));
+		const observedServer = new Map(caldavTasks.map(task => [task.uid, task]));
+		return Array.from(baselineMap.values()).map(task =>
+			this.forBaseline(withServerText(task, writtenText.get(task.uid) ?? observedServer.get(task.uid))),
+		);
 	}
 
 	/**

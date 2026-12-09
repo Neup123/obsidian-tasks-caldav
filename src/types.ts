@@ -1,3 +1,5 @@
+import type { NotesFormat } from './sync/caldavText';
+
 export type SyncDirection = 'bidirectional' | 'pull' | 'push';
 
 export interface CalendarMapping {
@@ -17,6 +19,8 @@ export interface CalendarMapping {
   passwordSecretId?: string;
   /** Direction of sync for this calendar. Absent ⇒ 'bidirectional'. */
   syncDirection?: SyncDirection;
+  /** Outgoing notes format; absent or invalid means Markdown. */
+  notesFormat?: NotesFormat;
   /**
    * Exact CalDAV collection URL. When set, the client talks to this collection
    * directly and skips discovery + name-matching. When empty, the mapping is a
