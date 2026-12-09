@@ -1,0 +1,67 @@
+/** Outbound projection of authored Markdown, not a vault rewrite. */
+export type NotesCleaning = 'markdown' | 'plain' | 'none';
+
+// Code spans and fenced blocks are literal; never interpret their contents as links.
+function transformOutsideCode(text: string, transform: (part: string) => string, plain: boolean): string {
+  const pattern = /(^[ \t]*(```+|~~~+)[^\n]*\n[\s\S]*?^[ \t]*\2[ \t]*(?=\n|$))|(`+)([\s\S]*?)\3/gm;
+  let output = '';
+  let offset = 0;
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    output += transform(text.slice(offset, index));
+    if (!plain) output += match[0];
+    else if (match[1]) output += match[0].split('\n').slice(1, -1).join('\n');
+    else output += match[4];
+    offset = index + match[0].length;
+  }
+  return output + transform(text.slice(offset));
+}
+
+function obsidianSyntax(text: string): string {
+  return text
+    .replace(/%%[\s\S]*?%%/g, '')
+    .replace(/!?\[\[([^\]\n]+)\]\]/g, (_whole: string, value: string) => {
+      const separator = value.indexOf('|');
+      return separator < 0 ? value : value.slice(separator + 1);
+    })
+    .replace(/==(?=\S)(.+?\S)==/g, '$1')
+    .replace(/==([^\n=])==/g, '$1')
+    .replace(/[ \t]+\^[A-Za-z0-9-]+(?=\s*$)/gm, '');
+}
+
+function standardMarkdown(text: string): string {
+  return text
+    // Link/image labels; tolerate one nested pair of destination parentheses.
+    .replace(/!?\[([^\]\n]*)\]\((?:\\.|[^()\\\n]|\((?:\\.|[^()\\\n])*\))*\)/g, '$1')
+    .replace(/!?\[([^\]\n]+)\]\[[^\]\n]*\]/g, '$1')
+    .replace(/<((?:https?:\/\/|mailto:)[^>\s]+)>/g, '$1')
+    .replace(/^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?)/gm, '')
+    .replace(/^[ \t]*(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, '')
+    .replace(/(\*\*\*|___|\*\*|__|~~|\*|_)(?=\S)(.+?)(?<=\S)\1/g, '$2')
+    .replace(/\\([\\`*_{}\[\]()#+.!~>-])/g, '$1');
+}
+
+export function cleanTitle(text: string): string {
+  return transformOutsideCode(text, part => standardMarkdown(obsidianSyntax(part)), true)
+    .replace(/\s+/g, ' ').trim();
+}
+
+export function cleanNotes(text: string, mode: NotesCleaning = 'markdown'): string {
+  if (mode === 'none') return text;
+  return transformOutsideCode(text, part => {
+    const cleaned = obsidianSyntax(part);
+    return mode === 'plain' ? standardMarkdown(cleaned) : cleaned;
+  }, mode === 'plain');
+}
+
+export function preserveAuthoredText(
+  incoming: {title: string; body: string},
+  authored: {title: string; body: string} | undefined,
+  mode: NotesCleaning = 'markdown',
+): {title: string; body: string} {
+  if (!authored) return incoming;
+  return {
+    title: incoming.title === cleanTitle(authored.title) ? authored.title : incoming.title,
+    body: incoming.body === cleanNotes(authored.body, mode) ? authored.body : incoming.body,
+  };
+}

@@ -2,6 +2,7 @@ import { RRule } from 'rrule';
 import { CommonTask, TaskStatus, TaskPriority } from '../sync/types';
 import { ObsidianTask } from './obsidianTasksWrapper';
 import { stripInlineTags } from '../utils/inlineTags';
+import { durationMarkdown } from './taskSource';
 
 /**
  * Maps between obsidian-tasks Task objects and CommonTask.
@@ -34,6 +35,8 @@ export class ObsidianMapper {
       tags: this.cleanTags(task.tags || []),
       recurrenceRule: task.recurrence ? this.extractRecurrenceRule(task.recurrence) : '',
       body,
+      ...(task.abyssSource ? { timeOfDay: task.timeOfDay ?? null, durationMinutes: task.durationMinutes ?? null, statusSymbol: task.status.configuration.symbol } : {}),
+      ...(task.dependsOn?.length ? { dependsOn: [...task.dependsOn] } : {}),
     };
   }
 
@@ -54,7 +57,7 @@ export class ObsidianMapper {
   }
 
   private toEmojiMarkdown(task: CommonTask, syncTag?: string, globalFilter?: string): string {
-    let line = task.status === 'DONE' ? '- [x] ' : '- [ ] ';
+    let line = task.statusSymbol !== undefined ? '- [' + task.statusSymbol + '] ' : task.status === 'DONE' ? '- [x] ' : '- [ ] ';
 
     line += task.title;
 
@@ -84,6 +87,9 @@ export class ObsidianMapper {
       }
     }
 
+    if (task.timeOfDay) line += ` ⏰ ${task.timeOfDay}`;
+    if (task.durationMinutes) line += ` ⏱️ ${durationMarkdown(task.durationMinutes)}`;
+    if (task.dependsOn?.length) line += ` ⛔ ${task.dependsOn.join(',')}`;
     line += ` 🆔 ${task.uid}`;
 
     line += this.trailingTagSuffix(syncTagName, globalFilterName);
@@ -92,7 +98,7 @@ export class ObsidianMapper {
   }
 
   private toDataviewMarkdown(task: CommonTask, syncTag?: string, globalFilter?: string): string {
-    let line = task.status === 'DONE' ? '- [x] ' : '- [ ] ';
+    let line = task.statusSymbol !== undefined ? '- [' + task.statusSymbol + '] ' : task.status === 'DONE' ? '- [x] ' : '- [ ] ';
 
     line += task.title;
 
@@ -123,6 +129,7 @@ export class ObsidianMapper {
       }
     }
 
+    if (task.dependsOn?.length) line += ` [dependsOn:: ${task.dependsOn.join(',')}]`;
     line += ` [id:: ${task.uid}]`;
 
     line += this.trailingTagSuffix(syncTagName, globalFilterName);
@@ -184,6 +191,7 @@ export class ObsidianMapper {
   }
 
   private mapStatus(task: ObsidianTask): TaskStatus {
+    if (task.abyssSource && task.status.configuration.type === 'CANCELLED') return 'CANCELLED';
     if (task.isDone) return 'DONE';
     return 'TODO';
   }

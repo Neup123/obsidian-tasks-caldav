@@ -3,8 +3,8 @@ import { HttpResponse } from '../../src/caldav/httpClient';
 import * as crypto from 'crypto';
 
 export const VIKUNJA = {
-  baseUrl: 'http://localhost:3457',
-  davUrl: 'http://localhost:3457/dav',
+  baseUrl: process.env.CALDAV_TEST_VIKUNJA_URL ?? 'http://localhost:3457',
+  get davUrl() { return `${this.baseUrl}/dav`; },
   username: 'testuser',
   email: 'testuser@test.local',
   password: 'TestPass123!',

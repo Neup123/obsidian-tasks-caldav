@@ -1,0 +1,7 @@
+# Text projection acceptance (fork #1)
+
+Outbound normalization uses a pure projection so sync comparisons and VTODO writes use the same text. Original vault title/body are captured per scan, never persisted as additional metadata, and reused for unchanged inbound text or ID writeback. Actual inbound title/body edits replace the corresponding vault field. Existing inbound parsing is unchanged; on a subsequent outbound sync Markdown in a server-originated task may be normalized. Changing the notes option affects the next sync comparison and can trigger an update or a normal conflict with concurrent server edits.
+
+Modes: markdown (default) removes wiki syntax, highlights, comments and block IDs while preserving standard Markdown; plain removes common links, emphasis, code delimiters and list/heading markers; none leaves notes unchanged. Titles always use plain projection. Literal code stays literal. The lightweight parser handles common inline forms, not arbitrary CommonMark nesting, HTML or reference-definition resolution.
+
+Acceptance: install in a synthetic vault, create a task with links/emphasis and notes, check SUMMARY and DESCRIPTION for all modes, verify ID stamping and a date-only server edit preserve local markup, verify a server title edit still pulls, then run a second sync with no changes. Execute npm run build, npm run lint, npm test and WDIO. Local pure-function evidence is recorded separately; real server and Obsidian runtime checks are required.

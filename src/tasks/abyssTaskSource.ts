@@ -1,0 +1,167 @@
+import type { ObsidianTask } from './obsidianTasksWrapper';
+import { dependencyIds, validTime, validDuration } from './taskSource';
+import type { TaskStatus } from '../sync/types';
+
+// Narrow structural subset of the documented Abyss 2.4.0 API v1.
+// https://github.com/flowing-abyss/obsidian-abyss-tasks/blob/2.4.0/api.d.ts
+type Result<T> = {ok: true; value: T} | {ok: false; error: {code: string; category: string}};
+type Observation = {providerEpoch: string; revision: number; generation: number; scopeRevision: number; semanticsRevision: number};
+type Status = 'open' | 'in-progress' | 'done' | 'cancelled';
+export interface AbyssTask {
+  target: string;
+  revision: string;
+  title: string;
+  markdownTitle: string;
+  status: Status;
+  statusSymbol: string;
+  priority: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+  dates: Partial<Record<'created'|'start'|'scheduled'|'due'|'completion'|'cancelled', string>>;
+  time?: string;
+  durationMinutes?: number;
+  tags: readonly string[];
+  recurrence?: string;
+  authoredId?: string;
+  source: {path: string; line: number};
+}
+type Selector = {authoredId: string} | {source: {path: string; line: number}};
+type Mutation = {target: string; expectedRevision: string; requestId: string; expiresAt: number};
+type Receipt = {effects: 'unchanged'|'committed'|'partial'|'unknown'; recovery: string; next?: {target: string; task?: AbyssTask}};
+type MutationResult = {ok: true; receipt: Receipt} | {ok: false; error: {code: string}; effects: string; recovery: string};
+export interface AbyssClient {
+  info: {apiVersion: number; limits: {maxPageSize: number; maxRequestWindowMs: number}};
+  ready(): Promise<Result<Observation>>;
+  subscribe(listener: (event: Observation & {lifecycle: string}) => void): Result<() => void>;
+  dispose(): void;
+  tasks: {
+    list(query: {limit: number; cursor?: string}): Promise<Result<Observation & {items: readonly AbyssTask[]; nextCursor?: string}>>;
+    get(target: string): Promise<Result<AbyssTask>>;
+    resolve(selector: Selector): Promise<Result<{type: 'found'; task: AbyssTask} | {type: 'not-found'|'ambiguous'}>>;
+    statuses(): Promise<Result<{items: readonly {symbol: string; status: Status; defaultForStatus: boolean}[]}>>;
+    toggleCompletion(input: Mutation): Promise<MutationResult>;
+    setStatus(input: Mutation & {symbol: string}): Promise<MutationResult>;
+  };
+}
+export interface AbyssProvider { getApi(version: number, options: {consumerId: string}): Result<AbyssClient> }
+export function isAbyssProvider(value: unknown): value is AbyssProvider {
+  return typeof value === 'object' && value !== null && 'getApi' in value && typeof value.getApi === 'function';
+}
+function unwrap<T>(result: Result<T>): T {
+  if (!result.ok) throw new Error('Abyss API: ' + result.error.code);
+  return result.value;
+}
+function sameObservation(a: Observation, b: Observation): boolean {
+  return a.providerEpoch === b.providerEpoch && a.revision === b.revision && a.generation === b.generation &&
+    a.scopeRevision === b.scopeRevision && a.semanticsRevision === b.semanticsRevision;
+}
+export function mapAbyssTask(task: AbyssTask, line: string): ObsidianTask {
+  const priorities = {A:'0', B:'1', C:'2', D:'3', E:'4', F:'5'};
+  return {
+    description: task.markdownTitle || task.title,
+    originalMarkdown: line,
+    status: {configuration: {symbol: task.statusSymbol, name: task.status, type: task.status === 'cancelled' ? 'CANCELLED' : task.status === 'done' ? 'DONE' : 'TODO'}},
+    isDone: task.status === 'done',
+    priority: priorities[task.priority],
+    tags: [...task.tags],
+    taskLocation: {path: task.source.path, _lineNumber: task.source.line},
+    createdDate: task.dates.created ?? null, startDate: task.dates.start ?? null,
+    scheduledDate: task.dates.scheduled ?? null, dueDate: task.dates.due ?? null,
+    doneDate: task.dates.completion ?? null, cancelledDate: task.dates.cancelled ?? null,
+    recurrence: task.recurrence ? {toText: () => task.recurrence ?? ''} : null,
+    id: task.authoredId ?? '',
+    dependsOn: dependencyIds(line),
+    abyssSource: true, timeOfDay: validTime(task.time), durationMinutes: validDuration(task.durationMinutes),
+  };
+}
+export class AbyssTaskSource {
+  constructor(private provider: AbyssProvider, private readLine: (path: string, line: number) => Promise<string>) {}
+
+  private async withClient<T>(fn: (client: AbyssClient) => Promise<T>): Promise<T> {
+    const client = unwrap(this.provider.getApi(1, {consumerId: 'tasks-caldav-sync'}));
+    try {
+      if (client.info.apiVersion !== 1) throw new Error('Unsupported Abyss API version');
+      unwrap(await client.ready());
+      return await fn(client);
+    } finally { client.dispose(); }
+  }
+
+  async list(): Promise<ObsidianTask[]> {
+    return this.withClient(async client => {
+      let latest: Observation | undefined;
+      const unsubscribe = unwrap(client.subscribe(event => { latest = event; }));
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const snapshots: AbyssTask[] = [];
+          let basis: Observation | undefined;
+          let cursor: string | undefined;
+          const seen = new Set<string>();
+          let stale = false;
+          do {
+            const result = await client.tasks.list({limit: Math.min(200, client.info.limits.maxPageSize), ...(cursor ? {cursor} : {})});
+            if (!result.ok) {
+              if (result.error.code === 'STALE_CURSOR' || result.error.code === 'INCOMPLETE_READ') { stale = true; break; }
+              throw new Error('Abyss list: ' + result.error.code);
+            }
+            const page = result.value;
+            if (basis && !sameObservation(basis, page)) { stale = true; break; }
+            basis = page;
+            snapshots.push(...page.items);
+            cursor = page.nextCursor;
+            if (cursor && seen.has(cursor)) throw new Error('Abyss returned a repeated cursor');
+            if (cursor) seen.add(cursor);
+          } while (cursor);
+          if (stale || !basis || !latest || !sameObservation(basis, latest)) continue;
+          const tasks = await Promise.all(snapshots.map(async snapshot =>
+            mapAbyssTask(snapshot, await this.readLine(snapshot.source.path, snapshot.source.line))));
+          if (latest && sameObservation(basis, latest)) return tasks;
+        }
+        throw new Error('Abyss index changed during scan; refusing incomplete sync');
+      } finally { unsubscribe(); }
+    });
+  }
+
+  private selector(task: ObsidianTask): Selector {
+    if (task.id) return {authoredId: task.id};
+    if (task.taskLocation._lineNumber === undefined) throw new Error('Abyss task has no source line');
+    return {source: {path: task.taskLocation.path, line: task.taskLocation._lineNumber}};
+  }
+
+  async setStatus(task: ObsidianTask, desired: TaskStatus, recurringCompletion = false): Promise<{task?: ObsidianTask; nextId?: string}> {
+    return this.withClient(async client => {
+      const resolved = unwrap(await client.tasks.resolve(this.selector(task)));
+      if (resolved.type !== 'found') throw new Error('Abyss task resolution: ' + resolved.type);
+      const current = resolved.task;
+      const targetStatus: Status = desired === 'DONE' ? 'done' : desired === 'CANCELLED' ? 'cancelled' : 'open';
+      if (current.status === targetStatus || (targetStatus === 'open' && current.status === 'in-progress')) {
+        return {task: mapAbyssTask(current, await this.readLine(current.source.path, current.source.line))};
+      }
+      const input = {
+        target: current.target, expectedRevision: current.revision, requestId: crypto.randomUUID(),
+        expiresAt: Date.now() + Math.min(60000, client.info.limits.maxRequestWindowMs),
+      };
+      let result: MutationResult;
+      if (recurringCompletion && targetStatus === 'done') {
+        result = await client.tasks.toggleCompletion(input);
+      } else {
+        const catalog = unwrap(await client.tasks.statuses());
+        const symbol = catalog.items.find(item => item.status === targetStatus && item.defaultForStatus)?.symbol;
+        if (symbol === undefined) throw new Error('Abyss has no default checkbox for ' + targetStatus);
+        result = await client.tasks.setStatus({...input, symbol});
+      }
+      if (!result.ok) throw new Error('Abyss mutation: ' + result.error.code + ' (' + result.effects + ', ' + result.recovery + ')');
+      if (result.receipt.effects !== 'committed' && result.receipt.effects !== 'unchanged') {
+        throw new Error('Abyss status mutation requires reconciliation: ' + result.receipt.effects);
+      }
+      if (result.receipt.next) {
+        const next = result.receipt.next.task ?? unwrap(await client.tasks.get(result.receipt.next.target));
+        if (!next.authoredId || next.authoredId === task.id) {
+          throw new Error('Abyss recurring completion committed but next occurrence has no distinct authored ID; reconcile before retry');
+        }
+        return {nextId: next.authoredId};
+      }
+      if (recurringCompletion) return {};
+      const after = unwrap(await client.tasks.resolve(this.selector(task)));
+      if (after.type !== 'found') throw new Error('Abyss status committed but task cannot be read back');
+      return {task: mapAbyssTask(after.task, await this.readLine(after.task.source.path, after.task.source.line))};
+    });
+  }
+}

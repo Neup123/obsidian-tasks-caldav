@@ -386,6 +386,17 @@ class CalDAVSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl)
+			.setName('Task source')
+			.setDesc('Auto uses Obsidian Tasks when both plugins are enabled; select Abyss Tasks to use its API and extended time fields.')
+			.addDropdown(dropdown => dropdown.addOption('auto', 'Auto-detect').addOption('tasks', 'Obsidian Tasks').addOption('abyss', 'Abyss Tasks')
+				.setValue(this.plugin.settings.taskSource ?? 'auto')
+				.onChange(async value => {
+					if (value !== 'auto' && value !== 'tasks' && value !== 'abyss') return;
+					this.plugin.settings.taskSource = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
 			.setName('New tasks destination')
 			.setDesc('File where new calendar tasks will be added')
 			.addText(text => text
@@ -404,6 +415,17 @@ class CalDAVSettingTab extends PluginSettingTab {
 				.setValue(this.plugin.settings.newTasksSection ?? '')
 				.onChange(async (value) => {
 					this.plugin.settings.newTasksSection = value || undefined;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName('CalDAV notes format')
+			.setDesc('Task titles always use plain text. Choose whether notes retain standard Markdown, become plain text, or retain all authored markup.')
+			.addDropdown(dropdown => dropdown.addOption('markdown', 'Keep standard Markdown').addOption('plain', 'Plain text').addOption('none', 'Unchanged')
+				.setValue(this.plugin.settings.notesCleaning ?? 'markdown')
+				.onChange(async value => {
+					if (value !== 'markdown' && value !== 'plain' && value !== 'none') return;
+					this.plugin.settings.notesCleaning = value;
 					await this.plugin.saveSettings();
 				}));
 

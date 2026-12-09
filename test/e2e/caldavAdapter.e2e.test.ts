@@ -385,6 +385,34 @@ describe('CalDAVAdapter E2E', () => {
   // real server: create a VTODO carrying foreign properties, apply an update
   // through the adapter, then fetch and assert the foreign data survived.
   // This is the evidence that subsumes PR #140.
+  describe('subtask hierarchy on Radicale', () => {
+    it('creates, re-parents and detaches through real VTODO writes using distinct local and server IDs', async () => {
+      const client = makeClient();
+      const adapter = new CalDAVAdapter(client);
+      await client.connect();
+      const ids: IdMapping = {
+        taskIdToCaldavUid: {a: 'server-a', b: 'server-b', child: 'server-child'},
+        caldavUidToTaskId: {'server-a': 'a', 'server-b': 'b', 'server-child': 'child'},
+      };
+      const task = (uid: string, parentUid: string | null): CommonTask => ({
+        uid, title: uid, status: 'TODO', dueDate: null, startDate: null, scheduledDate: null,
+        completedDate: null, priority: 'none', tags: [], recurrenceRule: '', body: '', parentUid,
+      });
+      await adapter.applyChanges([
+        {type: 'create', task: task('a', null)},
+        {type: 'create', task: task('b', null)},
+        {type: 'create', task: task('child', 'a')},
+      ], ids);
+      const read = async () => (await adapter.fetchTasks(ids)).find(t => t.uid === 'child')!;
+      expect((await read()).parentUid).toBe('a');
+      await adapter.applyChanges([{type: 'update', task: task('child', 'b')}], ids);
+      expect((await read()).parentUid).toBe('b');
+      await adapter.applyChanges([{type: 'update', task: task('child', null)}], ids);
+      expect((await read()).parentUid).toBeUndefined();
+      expect((await adapter.fetchTasks(ids))).toHaveLength(3);
+    });
+  });
+
   describe('foreign-property round-trip (issue #140 / jtx Board)', () => {
     const openTask = (uid: string, title: string, extra: Partial<CommonTask> = {}): CommonTask => ({
       uid,
