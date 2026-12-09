@@ -35,6 +35,8 @@ export interface CalDAVSettings {
   syncCompletedTasks: boolean;
   deleteBehavior: 'ask' | 'deleteCalDAV' | 'deleteObsidian' | 'keepBoth';
   includeObsidianLink: boolean;
+  /** Render the optional generated link as Markdown, rather than a bare URL. */
+  obsidianLinkMarkdown?: boolean;
   showAutoSyncNotifications: boolean;
   /**
    * Keep passwords inside data.json instead of Obsidian's secret storage.
@@ -60,6 +62,7 @@ export const DEFAULT_CALDAV_SETTINGS: CalDAVSettings = {
   syncCompletedTasks: false,
   deleteBehavior: 'ask',
   includeObsidianLink: false,
+  obsidianLinkMarkdown: false,
   showAutoSyncNotifications: false,
 };
 

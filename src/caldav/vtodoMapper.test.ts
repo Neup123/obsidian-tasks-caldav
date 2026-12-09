@@ -227,10 +227,10 @@ describe('VTODOMapper - pure functions for VTODO<->Task conversion', () => {
         expect(vtodo).toContain('URL:obsidian://open?vault=Notes&file=Tasks.md');
       });
 
-      it('should prepend obsidian link to DESCRIPTION when obsidianUrl is set and body exists', () => {
+      it('should append obsidian link to DESCRIPTION when obsidianUrl is set and body exists', () => {
         const task = { ...baseTask, obsidianUrl: 'obsidian://open?vault=Notes&file=Tasks.md', body: 'My notes' };
         const vtodo = mapper.taskToVTODO(task, 'url-test-2');
-        expect(vtodo).toContain('DESCRIPTION:obsidian://open?vault=Notes&file=Tasks.md\\n\\nMy notes');
+        expect(vtodo).toContain('DESCRIPTION:My notes\\n\\nobsidian://open?vault=Notes&file=Tasks.md');
       });
 
       it('should set DESCRIPTION to obsidian link when obsidianUrl is set and body is empty', () => {
@@ -1260,6 +1260,39 @@ END:VTODO`;
     });
   });
 
+  describe('Markdown link option', () => {
+    const url = 'obsidian://open?vault=My%20Vault&file=Task(1).md';
+    const task: Omit<CommonTask, 'uid'> = {
+      title: 'Task', status: 'TODO', dueDate: null, scheduledDate: null, startDate: null,
+      completedDate: null, priority: 'none', tags: [], recurrenceRule: '', body: 'Notes\n\nMore notes', obsidianUrl: url,
+    };
+    it.each([false, true])('appends the selected format and preserves note text (%s)', markdown => {
+      const writer = new VTODOMapper(markdown);
+      const raw = writer.taskToVTODO(task, 'link-test');
+      const vtodo = new ICAL.Component(ICAL.parse(raw)).getFirstSubcomponent('vtodo');
+      const link = markdown ? '[Open in Obsidian](<' + url + '>)' : url;
+      expect(vtodo?.getFirstPropertyValue('description')).toBe(task.body + '\n\n' + link);
+      expect(vtodo?.getFirstPropertyValue('url')).toBe(url);
+      expect(new VTODOMapper(!markdown).vtodoToTask({ data: raw, url: '' }).body).toBe(task.body);
+      const updated = writer.taskToVTODO({ ...task, body: 'Edited' }, 'link-test', raw);
+      expect(new ICAL.Component(ICAL.parse(updated)).getFirstSubcomponent('vtodo')?.getFirstPropertyValue('description')).toBe('Edited\n\n' + link);
+    });
+    it('does not add a separator to empty notes or a link when disabled', () => {
+      const writer = new VTODOMapper(true);
+      const raw = writer.taskToVTODO({ ...task, body: '' }, 'empty');
+      expect(new ICAL.Component(ICAL.parse(raw)).getFirstSubcomponent('vtodo')?.getFirstPropertyValue('description')).toBe('[Open in Obsidian](<' + url + '>)');
+      expect(writer.vtodoToTask({ data: raw, url: '' }).body).toBe('');
+      const disabled = writer.taskToVTODO({ ...task, obsidianUrl: undefined }, 'disabled');
+      expect(new ICAL.Component(ICAL.parse(disabled)).getFirstSubcomponent('vtodo')?.getFirstPropertyValue('description')).toBe(task.body);
+    });
+    it('preserves a link authored in the middle of notes and trailing blank lines', () => {
+      const body = 'First\n[Related note](<' + url + '>)\nLast\n';
+      const writer = new VTODOMapper(true);
+      const raw = writer.taskToVTODO({ ...task, body }, 'preserve');
+      expect(writer.vtodoToTask({ data: raw, url: '' }).body).toBe(body);
+    });
+  });
+
   describe('obsidian link round-trip', () => {
     it('should survive round-trip: body with link outbound, stripped inbound', () => {
       const originalBody = 'Meeting notes from standup';
@@ -1282,7 +1315,7 @@ END:VTODO`;
       const vtodoString = mapper.taskToVTODO(outboundTask, 'roundtrip-1');
 
       expect(vtodoString).toContain('URL:obsidian://open?vault=Work&file=Meetings%2Fstandup.md');
-      expect(vtodoString).toMatch(/DESCRIPTION:.*obsidian:\/\/open/);
+      expect(new ICAL.Component(ICAL.parse(vtodoString)).getFirstSubcomponent('vtodo')?.getFirstPropertyValue('description')).toBe(originalBody + '\n\n' + obsidianUrl);
 
       const vtodo: CalendarObject = { url: '/cal/roundtrip.ics', data: vtodoString };
       const parsed = mapper.vtodoToTask(vtodo);

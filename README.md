@@ -74,6 +74,8 @@ Global settings:
 | **Sync interval** | Auto-sync period in minutes | `5` |
 | **New tasks destination** | File where incoming CalDAV tasks are created | `Inbox.md` |
 | **New tasks section** | Optional heading within the destination file | — |
+| **Include Obsidian link in synced tasks** | Append a link at the end of DESCRIPTION, separated by a blank line when notes exist. | off |
+| **Use Markdown for Obsidian links** | Show a short clickable label instead of the full URL in Markdown-capable clients. Only applies when links are included. Existing tasks update on their next outbound write. | off |
 | **Sync completed tasks** | Include completed tasks in sync | off |
 | **Delete behavior** | What happens when a task is deleted on one side | `ask` |
 
