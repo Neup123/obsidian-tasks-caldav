@@ -218,6 +218,41 @@ describe('ObsidianAdapter', () => {
     });
   });
 
+  describe('outbound text projection', () => {
+    it('cleans the normalized text but keeps authored markup when stamping IDs', async () => {
+      let written = '';
+      const updateTaskInVault = jest.fn().mockImplementation((_task: ObsidianTask, markdown: string) => {
+        written = markdown; return Promise.resolve();
+      });
+      const wrapper = {...dummyWrapper, updateTaskInVault} as unknown as ObsidianTasksWrapper;
+      const adapter = new ObsidianAdapter(wrapper, defaultSettings);
+      const task = makeTask({id: '', description: '**Review** [[Note|plan]]'});
+      const [normalized] = adapter.normalize([withBody(task, '==note==')], () => null);
+      expect(normalized.title).toBe('Review plan');
+      expect(normalized.body).toBe('note');
+      await adapter.writeBackIds([normalized]);
+      expect(written).toContain('**Review** [[Note|plan]]');
+      expect(written).toContain('==note==');
+    });
+
+    it('keeps authored text on an unrelated inbound change', async () => {
+      let written = '';
+      const updateTaskInVault = jest.fn().mockImplementation((_task: ObsidianTask, markdown: string) => {
+        written = markdown; return Promise.resolve();
+      });
+      const adapter = new ObsidianAdapter({...dummyWrapper, updateTaskInVault} as unknown as ObsidianTasksWrapper, defaultSettings);
+      const task = makeTask({id: 'task-a', description: '[[Note|Plan]]'});
+      const [normalized] = adapter.normalize([withBody(task, '==note==')], item => item.id);
+      await adapter.applyChanges([{type: 'update', task: {...normalized, dueDate: '2026-12-10'}}]);
+      expect(written).toContain('[[Note|Plan]]');
+      expect(written).toContain('==note==');
+      expect(written).toContain('2026-12-10');
+      await adapter.applyChanges([{type: 'update', task: {...normalized, title: 'Edited remotely', body: 'New remote notes'}}]);
+      expect(written).toContain('Edited remotely');
+      expect(written).toContain('New remote notes');
+    });
+  });
+
   describe('findOriginalTask', () => {
     it('should return the original ObsidianTask after normalize', () => {
       const adapter = new ObsidianAdapter(dummyWrapper, defaultSettings);

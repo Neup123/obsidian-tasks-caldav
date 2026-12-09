@@ -227,3 +227,7 @@ MIT
 ### Alternative task source (Abyss Tasks)
 
 In settings, choose Auto-detect, Obsidian Tasks, or Abyss Tasks (API v1, tested contract from 2.4.0). Auto prefers Obsidian Tasks when both are enabled. Abyss uses a consistent paginated snapshot and native revision-bound status mutations. Time is a floating wall-clock time on the scheduled date or due date. Duration is DURATION when DTSTART exists without DUE; otherwise X-OBSIDIAN-DURATION preserves the estimate without violating RFC 5545. Time without a date uses X-OBSIDIAN-TIME. See [Abyss acceptance](docs/abyss-acceptance.md).
+
+### CalDAV text format
+
+Titles sent to CalDAV are projected to plain text. Wiki/Markdown links contribute readable labels; the vault keeps its authored syntax when IDs are assigned or unrelated server fields change. In settings, **CalDAV notes format** defaults to Keep standard Markdown (remove wiki links, highlights, comments and block IDs); Plain text removes common standard Markdown too; Unchanged preserves notes. Code examples are treated as literal text. See [text format acceptance](docs/text-format-acceptance.md).

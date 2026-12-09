@@ -63,6 +63,7 @@ export class SyncEngine {
 			newTasksDestination: settings.newTasksDestination,
 			newTasksSection: settings.newTasksSection,
 			includeObsidianLink: settings.includeObsidianLink,
+			notesCleaning: settings.notesCleaning,
 			getVaultName: () => app.vault.getName(),
 		});
 	}

@@ -5,6 +5,7 @@ import {
 	ObsidianTasksWrapper,
 } from "../tasks/obsidianTasksWrapper";
 import { ObsidianMapper } from "../tasks/obsidianMapper";
+import { cleanTitle, cleanNotes, preserveAuthoredText, NotesCleaning } from "../utils/outboundText";
 import { generateTaskId } from "../utils/taskIdGenerator";
 import { stripTagIdentifier } from "../utils/tagIdentifier";
 
@@ -19,6 +20,7 @@ export interface ObsidianSyncSettings {
 	newTasksDestination: string;
 	newTasksSection?: string;
 	includeObsidianLink?: boolean;
+	notesCleaning?: NotesCleaning;
 	// Called at normalize time so vault renames are picked up without reconstructing the adapter.
 	getVaultName?: () => string;
 }
@@ -28,6 +30,7 @@ export class ObsidianAdapter {
 	private wrapper: ObsidianTasksWrapper;
 	private settings: ObsidianSyncSettings;
 	private tasksById = new Map<string, ObsidianTask>();
+	private authoredText = new Map<string, {title: string; body: string}>();
 	// Every task ID in the vault (not just this calendar's), so generated IDs
 	// can never collide with a task another calendar or filter owns (#115).
 	private usedIds = new Set<string>();
@@ -93,6 +96,7 @@ export class ObsidianAdapter {
 	): CommonTask[] {
 		const tasks: CommonTask[] = [];
 		this.tasksById = new Map();
+		this.authoredText.clear();
 		this.structuralParents.clear();
 		this.currentParents.clear();
 		const ids = new Map<ObsidianTask, string>();
@@ -106,6 +110,9 @@ export class ObsidianAdapter {
 			const taskId = ids.get(task)!;
 			this.tasksById.set(taskId, task);
 			const common = this.mapper.toCommonTask(task, taskId, body);
+			this.authoredText.set(taskId, {title: common.title, body: common.body});
+			common.title = cleanTitle(common.title) || "Untitled Task";
+			common.body = cleanNotes(common.body, this.settings.notesCleaning);
 
 			if (this.settings.includeObsidianLink && this.settings.getVaultName) {
 				common.obsidianUrl = this.buildObsidianUrl(
@@ -220,7 +227,7 @@ export class ObsidianAdapter {
 							}
 						}
 						const markdown = this.mapper.toMarkdown(
-							{ ...change.task, startDate: localStart, dependsOn, ...(writeTarget.abyssSource ? {statusSymbol: writeTarget.status.configuration.symbol} : {}) },
+							{ ...change.task, ...preserveAuthoredText(change.task, this.authoredText.get(change.task.uid), this.settings.notesCleaning), startDate: localStart, dependsOn, ...(writeTarget.abyssSource ? {statusSymbol: writeTarget.status.configuration.symbol} : {}) },
 							this.settings.syncTag,
 							format,
 							globalFilter,
@@ -306,7 +313,7 @@ export class ObsidianAdapter {
 
 			try {
 				const markdown = this.mapper.toMarkdown(
-					task,
+					{ ...task, ...this.authoredText.get(task.uid) },
 					this.settings.syncTag,
 					format,
 					globalFilter,

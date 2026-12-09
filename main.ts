@@ -419,6 +419,17 @@ class CalDAVSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl)
+			.setName('CalDAV notes format')
+			.setDesc('Task titles always use plain text. Choose whether notes retain standard Markdown, become plain text, or retain all authored markup.')
+			.addDropdown(dropdown => dropdown.addOption('markdown', 'Keep standard Markdown').addOption('plain', 'Plain text').addOption('none', 'Unchanged')
+				.setValue(this.plugin.settings.notesCleaning ?? 'markdown')
+				.onChange(async value => {
+					if (value !== 'markdown' && value !== 'plain' && value !== 'none') return;
+					this.plugin.settings.notesCleaning = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
 			.setName('Include Obsidian link in synced tasks')
 			.setDesc('Embed a deep link to each synced task so you can open it in Obsidian from your calendar client. The link refreshes only when the task itself changes, so moving the source file will not update already-synced tasks. Existing link lines inside task bodies are stripped on sync-back.')
 			.addToggle(toggle => toggle

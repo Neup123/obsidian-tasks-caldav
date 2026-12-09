@@ -1,4 +1,5 @@
 import type { TaskSource } from './tasks/taskSource';
+import type { NotesCleaning } from './utils/outboundText';
 
 export type SyncDirection = 'bidirectional' | 'pull' | 'push';
 
@@ -38,6 +39,7 @@ export interface CalDAVSettings {
   syncCompletedTasks: boolean;
   deleteBehavior: 'ask' | 'deleteCalDAV' | 'deleteObsidian' | 'keepBoth';
   includeObsidianLink: boolean;
+  notesCleaning?: NotesCleaning;
   showAutoSyncNotifications: boolean;
   /**
    * Keep passwords inside data.json instead of Obsidian's secret storage.
@@ -64,6 +66,7 @@ export const DEFAULT_CALDAV_SETTINGS: CalDAVSettings = {
   syncCompletedTasks: false,
   deleteBehavior: 'ask',
   includeObsidianLink: false,
+  notesCleaning: 'markdown',
   showAutoSyncNotifications: false,
 };
 
