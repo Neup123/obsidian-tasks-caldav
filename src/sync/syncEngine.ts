@@ -4,6 +4,7 @@ import { CalDAVClientDirect } from "../caldav/calDAVClientDirect";
 import { SyncStorage } from "../storage/syncStorage";
 import { CalDAVSettings, CalendarMapping, IdMapping, SyncDirection } from "../types";
 import { CalDAVAdapter } from "./caldavAdapter";
+import { VTODOMapper } from "../caldav/vtodoMapper";
 import { ObsidianAdapter } from "./obsidianAdapter";
 import { diff } from "./diff";
 import { applicableChanges } from "./applicableChanges";
@@ -55,6 +56,7 @@ export class SyncEngine {
 		this.caldavAdapter = new CalDAVAdapter(
 			new CalDAVClientDirect(calendar),
 			calendar.caldavCategory,
+			new VTODOMapper(settings.obsidianLinkMarkdown === true),
 		);
 		this.obsidianAdapter = new ObsidianAdapter(wrapper, {
 			syncTag: calendar.obsidianTag,

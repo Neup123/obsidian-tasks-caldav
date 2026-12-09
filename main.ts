@@ -409,11 +409,21 @@ class CalDAVSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Include Obsidian link in synced tasks')
-			.setDesc('Embed a deep link to each synced task so you can open it in Obsidian from your calendar client. The link refreshes only when the task itself changes, so moving the source file will not update already-synced tasks. Existing link lines inside task bodies are stripped on sync-back.')
+			.setDesc('Append a link to the task description so you can open it in Obsidian from your calendar client. The link refreshes on the next task write and is removed on sync-back.')
 			.addToggle(toggle => toggle
 				.setValue(this.plugin.settings.includeObsidianLink)
 				.onChange(async (value) => {
 					this.plugin.settings.includeObsidianLink = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName('Use Markdown for Obsidian links')
+			.setDesc('When Obsidian links are included, show a short clickable label instead of a bare URL in clients that support Markdown.')
+			.addToggle(toggle => toggle
+				.setValue(this.plugin.settings.obsidianLinkMarkdown === true)
+				.onChange(async value => {
+					this.plugin.settings.obsidianLinkMarkdown = value;
 					await this.plugin.saveSettings();
 				}));
 

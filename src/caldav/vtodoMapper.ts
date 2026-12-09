@@ -36,6 +36,7 @@ const RECUR_DESIGN = (ICAL.design.icalendar.value as Record<string, RecurValueDe
  * component — never from a sibling VTIMEZONE or a nested VALARM.
  */
 export class VTODOMapper {
+  constructor(private readonly obsidianLinkMarkdown = false) {}
   /**
    * Convert a CommonTask to a VTODO iCalendar string.
    *
@@ -411,13 +412,23 @@ export class VTODOMapper {
   private buildDescription(body: string, obsidianUrl?: string): string {
     if (!obsidianUrl && !body) return '';
     if (!obsidianUrl) return body;
-    if (!body) return obsidianUrl;
-    return `${obsidianUrl}\n\n${body}`;
+    const link = this.obsidianLinkMarkdown ? `[Open in Obsidian](<${obsidianUrl}>)` : obsidianUrl;
+    return body ? `${body}\n\n${link}` : link;
   }
 
   private stripObsidianLinks(body: string): string {
+    const generatedLink = /^(?:obsidian:\/\/open\?vault=\S+|\[Open in Obsidian\]\(<obsidian:\/\/open\?vault=[^<>\r\n]+>\))$/;
     const lines = body.split('\n');
-    const filtered = lines.filter(line => !line.match(/^obsidian:\/\/open\?vault=/));
-    return filtered.join('\n').replace(/^\n+/, '');
+    // Remove the appended link and precisely the two-newline separator.
+    if (generatedLink.test(lines[lines.length - 1] ?? '')) {
+      lines.pop();
+      if (lines[lines.length - 1] === '') lines.pop();
+    }
+    // Legacy versions prepended a bare URL, sometimes without a separator.
+    if (lines[0] && generatedLink.test(lines[0])) {
+      lines.shift();
+      while (lines[0] === '') lines.shift();
+    }
+    return lines.join('\n');
   }
 }

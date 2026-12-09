@@ -6,5 +6,6 @@
   "autoResolveObsidianWins": false,
   "syncCompletedTasks": true,
   "deleteBehavior": "deleteCalDAV",
-  "includeObsidianLink": false
+  "includeObsidianLink": false,
+  "obsidianLinkMarkdown": false
 }
