@@ -9,11 +9,11 @@ export function stripGeneratedLinks(body: string): string {
   // Preserve interior links and ordinary prose.
   while (lines.length && (rawLink.test(lines[0]) || markdownLink.test(lines[0]))) {
     lines.shift();
-    while (lines[0] === '') lines.shift();
+    if (lines[0] === '') lines.shift();
   }
   while (lines.length && (rawLink.test(lines[lines.length - 1]) || markdownLink.test(lines[lines.length - 1]))) {
     lines.pop();
-    while (lines[lines.length - 1] === '') lines.pop();
+    if (lines[lines.length - 1] === '') lines.pop();
   }
   return lines.join('\n');
 }
@@ -26,5 +26,5 @@ export function buildLinkedDescription(body: string, url?: string, format: Obsid
     const link = '[Open in Obsidian](' + url.replace(/\(/g, '%28').replace(/\)/g, '%29') + ')';
     return clean ? clean + '\n\n' + link : link;
   }
-  return clean ? url + '\n\n' + clean : url;
+  return clean ? clean + '\n\n' + url : url;
 }

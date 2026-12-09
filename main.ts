@@ -441,8 +441,8 @@ class CalDAVSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Obsidian description link format')
-			.setDesc('When links are enabled, choose the existing raw URL at the beginning or a Markdown link in a separate paragraph at the end. Applies on the next task write.')
-			.addDropdown(dropdown => dropdown.addOption('raw', 'Raw URL (legacy)').addOption('markdown', 'Markdown link at end')
+			.setDesc('When links are enabled, choose a raw URL or a Markdown link. Both appear in a separate paragraph at the end. Applies on the next task write.')
+			.addDropdown(dropdown => dropdown.addOption('raw', 'Raw URL at end').addOption('markdown', 'Markdown link at end')
 				.setValue(this.plugin.settings.obsidianLinkFormat ?? 'raw')
 				.onChange(async value => {
 					if (value !== 'raw' && value !== 'markdown') return;

@@ -234,4 +234,4 @@ Titles sent to CalDAV are projected to plain text. Wiki/Markdown links contribut
 
 ### Obsidian description links
 
-Enable Include Obsidian link in synced tasks, then select Markdown link at end to append `[Open in Obsidian](obsidian://...)` after a blank line. Raw URL (legacy) remains the default. The separate VTODO URL property is unchanged. Generated links are stripped on pull; changes to the setting apply on the next task write, not a bulk rewrite.
+Enable Include Obsidian link in synced tasks, then select Markdown link at end to append `[Open in Obsidian](obsidian://...)` after a blank line. Raw URL at end remains the default. Older prepended URLs are recognized on pull and moved to the end on the next write. The separate VTODO URL property is unchanged. Generated links are stripped on pull; changes to the setting apply on the next task write, not a bulk rewrite.
