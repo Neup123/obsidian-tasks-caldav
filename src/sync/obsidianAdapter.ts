@@ -176,7 +176,12 @@ export class ObsidianAdapter {
 						// change.task.uid is already the stable local task ID,
 						// minted and mapped at discovery by the sync engine.
 						const parent = change.task.parentUid ? references.get(change.task.parentUid) ?? this.wrapper.findTaskById(change.task.parentUid) : null;
-						const payload = parent || !change.task.parentUid ? change.task : { ...change.task, dependsOn: [change.task.parentUid] };
+						const symbol = await this.wrapper.getAbyssStatusSymbol?.(change.task.status);
+						const payload = {
+							...change.task,
+							...(symbol !== undefined ? {statusSymbol: symbol} : {}),
+							...(!parent && change.task.parentUid ? {dependsOn: [change.task.parentUid]} : {}),
+						};
 						const markdown = this.mapper.toMarkdown(
 							payload,
 							this.settings.syncTag,

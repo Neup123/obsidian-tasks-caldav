@@ -195,6 +195,16 @@ describe('ObsidianAdapter', () => {
       expect(tasks.map(task => task.parentUid)).toEqual([null, null]);
     });
 
+    it('uses the Abyss-configured status symbol on incoming task creation', async () => {
+      const createTask = jest.fn().mockResolvedValue(undefined);
+      const getAbyssStatusSymbol = jest.fn().mockResolvedValue('-');
+      const adapter = new ObsidianAdapter({...dummyWrapper, createTask, getAbyssStatusSymbol} as unknown as ObsidianTasksWrapper, defaultSettings);
+      const [task] = normalize(adapter, [withBody(child)]);
+      await adapter.applyChanges([{type: 'create', task: {...task, status: 'CANCELLED'}}]);
+      expect(getAbyssStatusSymbol).toHaveBeenCalledWith('CANCELLED');
+      expect(createTask).toHaveBeenCalledWith(expect.stringContaining('- [-]'), 'Inbox.md', undefined);
+    });
+
     it('creates parent before child even when cache has not refreshed', async () => {
       const createTask = jest.fn().mockResolvedValue(undefined);
       const insertSubtask = jest.fn().mockResolvedValue(undefined);

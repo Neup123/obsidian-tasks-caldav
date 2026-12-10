@@ -113,6 +113,10 @@ export class ObsidianTasksWrapper {
         return this.abyss.setStatus(task, status, completion);
     }
 
+    async getAbyssStatusSymbol(status: TaskStatus): Promise<string | undefined> {
+        return this.abyss?.defaultStatusSymbol(status);
+    }
+
     /**
      * Initialize task manager and verify obsidian-tasks is available
      */

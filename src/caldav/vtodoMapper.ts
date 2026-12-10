@@ -9,6 +9,7 @@ export interface CalendarObject {
 }
 
 import ICAL from 'ical.js';
+import { planStatusWrite, statusFromVTODO } from './statusPlan';
 import { CommonTask } from '../sync/types';
 import { extractInlineTags, stripInlineTags } from '../utils/inlineTags';
 
@@ -90,8 +91,8 @@ export class VTODOMapper {
   /**
    * Set every plugin-owned property on the VTODO component. On the update path
    * (`isUpdate`) the server's value is preserved for the few properties the
-   * plugin can't fully own: STATUS while the task is still open, PERCENT-COMPLETE
-   * while it isn't completing, and the time-of-day/TZID of DUE and DTSTART.
+   * plugin can't fully own: an already-open STATUS and PERCENT-COMPLETE on
+   * metadata edits, and the time-of-day/TZID of DUE and DTSTART.
    */
   private applyOwnedProperties(vtodo: ICAL.Component, task: Omit<CommonTask, 'uid'>, isUpdate: boolean): void {
     const now = ICAL.Time.fromJSDate(new Date(), true);
@@ -125,7 +126,7 @@ export class VTODOMapper {
         else vtodo.updatePropertyWithValue('x-obsidian-duration', String(task.durationMinutes));
       }
     }
-    this.applyCompletion(vtodo, task.completedDate);
+    this.applyCompletion(vtodo, task.status === 'DONE' ? task.completedDate : null);
     vtodo.updatePropertyWithValue('priority', this.mapPriorityToVTODO(task.priority));
     this.applyRecurrence(vtodo, task.recurrenceRule);
     this.applyCategories(vtodo, task.tags);
@@ -165,16 +166,11 @@ export class VTODOMapper {
     }
   }
 
-  /**
-   * An open task (TODO) never overwrites the server's STATUS on update:
-   * obsidian-tasks has no in-progress checkbox, so IN-PROCESS is kept as-is
-   * and NEEDS-ACTION passes through. Only terminal states are written
-   * (DONE→COMPLETED, CANCELLED→CANCELLED). A fresh VTODO always states TODO as
-   * NEEDS-ACTION since there is nothing to preserve.
-   */
+  /** Apply the shared status transition; preserve foreign open progress. */
   private applyStatus(vtodo: ICAL.Component, status: CommonTask['status'], isUpdate: boolean): void {
-    if (isUpdate && status === 'TODO') return;
-    vtodo.updatePropertyWithValue('status', this.mapStatusToVTODO(status));
+    const plan = planStatusWrite(this.stringValue(vtodo, 'status'), status, isUpdate);
+    if (plan.status !== undefined) vtodo.updatePropertyWithValue('status', plan.status);
+    if (plan.resetProgress) vtodo.removeAllProperties('percent-complete');
   }
 
   /**
@@ -268,7 +264,7 @@ export class VTODOMapper {
 
     return {
       title: stripInlineTags(summary) || 'Untitled Task',
-      status: this.mapStatusFromVTODO(this.stringValue(component, 'status') || 'NEEDS-ACTION') as CommonTask['status'],
+      status: statusFromVTODO(this.stringValue(component, 'status') || 'NEEDS-ACTION'),
       dueDate: this.extractDate(component, 'due'),
       scheduledDate: this.extractDate(component, 'dtstart'),
       startDate: null,
@@ -371,43 +367,6 @@ export class VTODOMapper {
    */
   private extractCategories(component: ICAL.Component): string[] {
     return component.getAllProperties('categories').flatMap((property) => property.getValues() as string[]);
-  }
-
-  /**
-   * Map Obsidian task status to VTODO status
-   */
-  private mapStatusToVTODO(status: string): string {
-    switch (status) {
-      case 'TODO':
-        return 'NEEDS-ACTION';
-      case 'DONE':
-        return 'COMPLETED';
-      case 'CANCELLED':
-        return 'CANCELLED';
-      default:
-        return 'NEEDS-ACTION';
-    }
-  }
-
-  /**
-   * Map VTODO status to Obsidian task status. IN-PROCESS maps to TODO because
-   * obsidian-tasks has no in-progress checkbox: mapping it to a distinct state
-   * created a permanent phantom diff that rewrote NEEDS-ACTION over the server's
-   * IN-PROCESS on every sync. The write path preserves IN-PROCESS instead.
-   */
-  private mapStatusFromVTODO(status: string): string {
-    switch (status) {
-      case 'NEEDS-ACTION':
-        return 'TODO';
-      case 'IN-PROCESS':
-        return 'TODO';
-      case 'COMPLETED':
-        return 'DONE';
-      case 'CANCELLED':
-        return 'CANCELLED';
-      default:
-        return 'TODO';
-    }
   }
 
   /**

@@ -1,6 +1,7 @@
 import type { ObsidianTask } from './obsidianTasksWrapper';
 import { dependencyIds, validTime, validDuration } from './taskSource';
 import type { TaskStatus } from '../sync/types';
+import { taskCodeFromAbyss, type AbyssPriority } from './priorityFields';
 
 // Narrow structural subset of the documented Abyss 2.4.0 API v1.
 // https://github.com/flowing-abyss/obsidian-abyss-tasks/blob/2.4.0/api.d.ts
@@ -17,7 +18,7 @@ export interface AbyssTask {
   markdownTitle: string;
   status: Status;
   statusSymbol: string;
-  priority: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+  priority: AbyssPriority;
   dates: Partial<Record<'created'|'start'|'scheduled'|'due'|'completion'|'cancelled', string>>;
   time?: string;
   durationMinutes?: number;
@@ -52,6 +53,9 @@ function unwrap<T>(result: Result<T>): T {
   if (!result.ok) throw new Error('Abyss API: ' + result.error.code);
   return result.value;
 }
+function desiredStatus(desired: TaskStatus): Status {
+  return desired === 'DONE' ? 'done' : desired === 'CANCELLED' ? 'cancelled' : 'open';
+}
 function matchesStatus(current: Status, target: Status): boolean {
   return current === target || (target === 'open' && current === 'in-progress');
 }
@@ -60,13 +64,12 @@ function sameObservation(a: Observation, b: Observation): boolean {
     a.scopeRevision === b.scopeRevision && a.semanticsRevision === b.semanticsRevision;
 }
 export function mapAbyssTask(task: AbyssTask, line: string): ObsidianTask {
-  const priorities = {A:'0', B:'1', C:'2', D:'3', E:'4', F:'5'};
   return {
     description: task.markdownTitle || task.title,
     originalMarkdown: line,
     status: {configuration: {symbol: task.statusSymbol, name: task.status, type: task.status === 'cancelled' ? 'CANCELLED' : task.status === 'done' ? 'DONE' : 'TODO'}},
     isDone: task.status === 'done',
-    priority: priorities[task.priority],
+    priority: taskCodeFromAbyss(task.priority),
     tags: [...task.tags],
     taskLocation: {path: task.source.path, _lineNumber: task.source.line},
     createdDate: task.dates.created ?? null, startDate: task.dates.start ?? null,
@@ -125,6 +128,17 @@ export class AbyssTaskSource {
     });
   }
 
+  private async defaultSymbol(client: AbyssClient, status: Status): Promise<string> {
+    const catalog = unwrap(await client.tasks.statuses());
+    const symbol = catalog.items.find(item => item.status === status && item.defaultForStatus)?.symbol;
+    if (symbol === undefined) throw new Error('Abyss has no default checkbox for ' + status);
+    return symbol;
+  }
+
+  async defaultStatusSymbol(desired: TaskStatus): Promise<string> {
+    return this.withClient(client => this.defaultSymbol(client, desiredStatus(desired)));
+  }
+
   private selector(task: ObsidianTask): Selector {
     if (task.id) return {authoredId: task.id};
     if (task.taskLocation._lineNumber === undefined) throw new Error('Abyss task has no source line');
@@ -136,7 +150,7 @@ export class AbyssTaskSource {
       const resolved = unwrap(await client.tasks.resolve(this.selector(task)));
       if (resolved.type !== 'found') throw new Error('Abyss task resolution: ' + resolved.type);
       const current = resolved.task;
-      const targetStatus: Status = desired === 'DONE' ? 'done' : desired === 'CANCELLED' ? 'cancelled' : 'open';
+      const targetStatus = desiredStatus(desired);
       if (matchesStatus(current.status, targetStatus)) {
         return {task: mapAbyssTask(current, await this.readLine(current.source.path, current.source.line))};
       }
@@ -148,9 +162,7 @@ export class AbyssTaskSource {
       if (recurringCompletion && targetStatus === 'done') {
         result = await client.tasks.toggleCompletion(input);
       } else {
-        const catalog = unwrap(await client.tasks.statuses());
-        const symbol = catalog.items.find(item => item.status === targetStatus && item.defaultForStatus)?.symbol;
-        if (symbol === undefined) throw new Error('Abyss has no default checkbox for ' + targetStatus);
+        const symbol = await this.defaultSymbol(client, targetStatus);
         result = await client.tasks.setStatus({...input, symbol});
       }
       if (!result.ok) throw new Error('Abyss mutation: ' + result.error.code + ' (' + result.effects + ', ' + result.recovery + ')');

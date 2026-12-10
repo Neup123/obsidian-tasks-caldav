@@ -1541,6 +1541,15 @@ END:VTODO`;
         expect(parseVTODO(out).getFirstPropertyValue('status')).toBe('NEEDS-ACTION');
       });
 
+      it.each(['COMPLETED', 'CANCELLED'])('reopens %s without stale completion or progress', status => {
+        const existing = serverVTODO(['STATUS:' + status, 'PERCENT-COMPLETE:100', 'COMPLETED:20260301T000000Z']);
+        const out = mapper.taskToVTODO(openTask, 'foreign-uid', existing);
+        const vtodo = parseVTODO(out);
+        expect(vtodo.getFirstPropertyValue('status')).toBe('NEEDS-ACTION');
+        expect(vtodo.getFirstPropertyValue('percent-complete')).toBeNull();
+        expect(vtodo.getFirstPropertyValue('completed')).toBeNull();
+      });
+
       it('overrides STATUS to COMPLETED on a terminal DONE transition', () => {
         const existing = serverVTODO(['STATUS:IN-PROCESS']);
         const done = { ...openTask, status: 'DONE' as const, completedDate: '2026-03-01' };

@@ -41,6 +41,18 @@ function fixture() {
 }
 
 describe('Abyss scan and mutation safety', () => {
+  it('reads the configured default checkbox for a newly pulled cancelled task', async () => {
+    const f = fixture();
+    f.client.tasks.statuses = async () => success({items: [{symbol: '-', status: 'cancelled' as const, defaultForStatus: true}]});
+    assert.equal(await f.source.defaultStatusSymbol('CANCELLED'), '-');
+    assert.equal(f.cleanup().disposed, 1);
+  });
+
+  it('fails if the requested status has no configured default checkbox', async () => {
+    const f = fixture();
+    await assert.rejects(f.source.defaultStatusSymbol('CANCELLED'), /no default checkbox/);
+  });
+
   it('accepts a complete ready scan and releases the subscription and client', async () => {
     const f = fixture();
     const tasks = await f.source.list();

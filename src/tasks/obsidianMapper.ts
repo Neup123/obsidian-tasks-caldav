@@ -1,8 +1,9 @@
 import { RRule } from 'rrule';
-import { CommonTask, TaskStatus, TaskPriority } from '../sync/types';
+import { CommonTask, TaskStatus } from '../sync/types';
 import { ObsidianTask } from './obsidianTasksWrapper';
 import { stripInlineTags } from '../utils/inlineTags';
 import { durationMarkdown } from './taskSource';
+import { priorityMarkdown, taskPriorityFromCode } from './priorityFields';
 
 /**
  * Maps between obsidian-tasks Task objects and CommonTask.
@@ -31,7 +32,7 @@ export class ObsidianMapper {
       startDate: this.formatDate(task.startDate),
       scheduledDate: this.formatDate(task.scheduledDate),
       completedDate: this.formatDate(task.doneDate),
-      priority: this.mapPriority(task.priority),
+      priority: taskPriorityFromCode(task.priority),
       tags: this.cleanTags(task.tags || []),
       recurrenceRule: task.recurrence ? this.extractRecurrenceRule(task.recurrence) : '',
       body,
@@ -66,6 +67,8 @@ export class ObsidianMapper {
     for (const tag of this.nonReservedTags(task.tags, syncTagName, globalFilterName)) {
       line += ` #${tag}`;
     }
+
+    line += priorityMarkdown(task.priority, 'emoji');
 
     if (task.startDate) {
       line += ` 🛫 ${task.startDate}`;
@@ -107,6 +110,8 @@ export class ObsidianMapper {
     for (const tag of this.nonReservedTags(task.tags, syncTagName, globalFilterName)) {
       line += ` #${tag}`;
     }
+
+    line += priorityMarkdown(task.priority, 'dataview');
 
     // Dates in obsidian-tasks order: start, scheduled, due, completed
     if (task.startDate) {
@@ -194,19 +199,6 @@ export class ObsidianMapper {
     if (task.abyssSource && task.status.configuration.type === 'CANCELLED') return 'CANCELLED';
     if (task.isDone) return 'DONE';
     return 'TODO';
-  }
-
-  /** obsidian-tasks encodes priority as an enum where None ('3') sits mid-range. */
-  private mapPriority(priority: string): TaskPriority {
-    const map: Record<string, TaskPriority> = {
-      '0': 'highest',
-      '1': 'high',
-      '2': 'medium',
-      '3': 'none',
-      '4': 'low',
-      '5': 'lowest',
-    };
-    return map[priority] || 'none';
   }
 
   /**
