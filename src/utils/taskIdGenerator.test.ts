@@ -1,7 +1,8 @@
 import {
   generateTaskId,
   extractTaskId,
-  isValidTaskId
+  isValidTaskId,
+  stampTaskIdInLine
 } from './taskIdGenerator';
 
 function todayDatePart(): string {
@@ -118,5 +119,32 @@ describe('taskIdGenerator', () => {
       expect(isValidTaskId('20250105-')).toBe(false);
       expect(isValidTaskId('-abc')).toBe(false);
     });
+  });
+});
+
+describe('stampTaskIdInLine', () => {
+  const id = '20261210-abcd';
+  it('preserves custom status, priority, time, duration and raw markup', () => {
+    const line = '\t- [/] **Review** [[Note|plan]] ⏫ ⏰ 08:15 ⏱️ 1h30m 🏁 delete #sync';
+    expect(stampTaskIdInLine(line, id, 'emoji')).toBe(line + ' 🆔 ' + id);
+  });
+  it('supports Dataview syntax', () => {
+    const line = '- [ ] New task #sync';
+    expect(stampTaskIdInLine(line, id, 'dataview')).toBe(line + ' [id:: ' + id + ']');
+  });
+  it('preserves indentation, block IDs, CRLF and trailing spaces', () => {
+    expect(stampTaskIdInLine('    - [ ] Text ^block  \r', id, 'emoji')).toBe('    - [ ] Text 🆔 ' + id + ' ^block  \r');
+    expect(stampTaskIdInLine('- [ ] Text  ', id, 'emoji')).toBe('- [ ] Text 🆔 ' + id + '  ');
+  });
+  it.each(['emoji', 'dataview'] as const)('is idempotent in %s format', format => {
+    const once = stampTaskIdInLine('- [ ] Text', id, format);
+    expect(stampTaskIdInLine(once, id, format)).toBe(once);
+  });
+  it('rejects conflicting IDs', () => {
+    expect(() => stampTaskIdInLine('- [ ] Text [id:: other]', id, 'emoji')).toThrow('different ID');
+  });
+  it('rejects invalid IDs and multi-line source', () => {
+    expect(() => stampTaskIdInLine('- [ ] Text', 'invalid', 'emoji')).toThrow('Invalid');
+    expect(() => stampTaskIdInLine('- [ ] Text\n    - Note', id, 'emoji')).toThrow('Invalid');
   });
 });

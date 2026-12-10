@@ -34,6 +34,7 @@ const dummyWrapper = {
   findTaskById: jest.fn().mockReturnValue(null),
   createTask: jest.fn().mockResolvedValue(undefined),
   updateTaskInVault: jest.fn().mockResolvedValue(undefined),
+  stampTaskId: jest.fn().mockResolvedValue(undefined),
   initialize: jest.fn().mockReturnValue(true),
   getTaskId: jest.fn(),
   getToggleCommand: jest.fn().mockReturnValue(null),
@@ -228,20 +229,18 @@ describe('ObsidianAdapter', () => {
   });
 
   describe('outbound text projection', () => {
-    it('cleans the normalized text but keeps authored markup when stamping IDs', async () => {
-      let written = '';
-      const updateTaskInVault = jest.fn().mockImplementation((_task: ObsidianTask, markdown: string) => {
-        written = markdown; return Promise.resolve();
-      });
-      const wrapper = {...dummyWrapper, updateTaskInVault} as unknown as ObsidianTasksWrapper;
+    it('cleans the normalized text but stamps only the identity of the original task', async () => {
+      const stampTaskId = jest.fn().mockResolvedValue(undefined);
+      const updateTaskInVault = jest.fn().mockResolvedValue(undefined);
+      const wrapper = {...dummyWrapper, stampTaskId, updateTaskInVault} as unknown as ObsidianTasksWrapper;
       const adapter = new ObsidianAdapter(wrapper, defaultSettings);
-      const task = makeTask({id: '', description: '**Review** [[Note|plan]]'});
+      const task = makeTask({id: '', description: '**Review** [[Note|plan]]', originalMarkdown: '- [ ] **Review** [[Note|plan]]'});
       const [normalized] = adapter.normalize([withBody(task, '==note==')], () => null);
       expect(normalized.title).toBe('Review plan');
       expect(normalized.body).toBe('note');
       await adapter.writeBackIds([normalized]);
-      expect(written).toContain('**Review** [[Note|plan]]');
-      expect(written).toContain('==note==');
+      expect(stampTaskId).toHaveBeenCalledWith(task, normalized.uid, 'emoji');
+      expect(updateTaskInVault).not.toHaveBeenCalled();
     });
 
     it('keeps authored text on an unrelated inbound change', async () => {
@@ -445,23 +444,18 @@ describe('ObsidianAdapter', () => {
     });
 
     it('writes back a generated id in the configured format', async () => {
-      let written = '';
-      const updateTaskInVault = jest.fn().mockImplementation((_t: unknown, markdown: string) => { written = markdown; return Promise.resolve(); });
+      const stampTaskId = jest.fn().mockResolvedValue(undefined);
       const noIdTask = makeTask({ id: '', originalMarkdown: '- [ ] New task #sync' });
       const wrapper = {
         ...dummyWrapper,
         extractId: jest.fn().mockReturnValue(null),
-        updateTaskInVault,
+        stampTaskId,
         getTasksPluginConfig: jest.fn().mockResolvedValue({ format: 'dataview', globalFilter: '' }),
       } as unknown as ObsidianTasksWrapper;
       const adapter = new ObsidianAdapter(wrapper, { syncTag: 'sync', newTasksDestination: 'Inbox.md' });
-
       const [normalized] = adapter.normalize([withBody(noIdTask)], () => null);
       await adapter.writeBackIds([normalized]);
-
-      expect(updateTaskInVault).toHaveBeenCalledTimes(1);
-      expect(written).toContain('[id:: ');
-      expect(written).not.toContain('🆔');
+      expect(stampTaskId).toHaveBeenCalledWith(noIdTask, normalized.uid, 'dataview');
     });
   });
 

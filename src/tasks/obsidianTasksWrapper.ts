@@ -2,6 +2,7 @@ import { App, TFile } from 'obsidian';
 import { chooseTaskSource, TaskSource } from './taskSource';
 import { AbyssTaskSource, isAbyssProvider } from './abyssTaskSource';
 import type { TaskStatus } from '../sync/types';
+import { stampTaskIdInLine } from '../utils/taskIdGenerator';
 
 /** True when a line is a list checkbox task (any indent), e.g. "- [ ] x", "1. [x] y", or a bare "- [ ]". */
 export function isTaskLine(line: string): boolean {
@@ -246,6 +247,27 @@ export class ObsidianTasksWrapper {
         }
 
         return null;
+    }
+
+    /** Atomically add only the identity, without serializing the task or its notes. */
+    async stampTaskId(task: ObsidianTask, id: string, format: 'emoji' | 'dataview'): Promise<void> {
+        const path = task.taskLocation.path;
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (!(file instanceof TFile)) throw new Error('Task file not found: ' + path);
+        const stampedSnapshot = stampTaskIdInLine(task.originalMarkdown, id, format);
+        await this.app.vault.process(file, content => {
+            const lines = content.split('\n');
+            const index = locateTask(lines, task);
+            if (index < 0) {
+                // A previous stamp may have succeeded before the source cache refreshed.
+                const stamped = locateTask(lines, {...task, originalMarkdown: stampedSnapshot});
+                if (stamped >= 0 && isTaskLine(lines[stamped])) return content;
+                throw new Error('Cannot stamp ID: source task changed in ' + path);
+            }
+            if (!isTaskLine(lines[index])) throw new Error('Cannot stamp ID: not a task line in ' + path);
+            lines[index] = stampTaskIdInLine(lines[index], id, format);
+            return lines.join('\n');
+        });
     }
 
     /**

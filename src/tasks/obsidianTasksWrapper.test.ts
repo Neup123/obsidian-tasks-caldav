@@ -16,6 +16,7 @@ const mockApp = {
         getAbstractFileByPath: jest.fn(),
         read: jest.fn(),
         modify: jest.fn(),
+        process: jest.fn(),
         create: jest.fn()
     },
     plugins: {
@@ -391,6 +392,31 @@ describe('ObsidianTasksWrapper', () => {
             await expect(
                 wrapper.createTask('- [ ] Task', 'not-a-file')
             ).rejects.toThrow('Path is not a file: not-a-file');
+        });
+    });
+
+    describe('stampTaskId', () => {
+        it('adds only an ID to the source line and leaves notes, children and siblings unchanged', async () => {
+            const file = new MockTFile('test.md');
+            const raw = '    - [/] **Review** ⏫ ^block';
+            let content = '- [ ] Parent\n' + raw + '\n        - Note\n        - [ ] Child\n- [ ] Sibling\n';
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(file);
+            mockApp.vault.process.mockImplementation((_file: unknown, fn: (s: string) => string) => {
+                content = fn(content);
+                return Promise.resolve(content);
+            });
+            const task = createMockTask({originalMarkdown: raw});
+            await wrapper.stampTaskId(task, '20261210-abcd', 'emoji');
+            expect(content).toBe('- [ ] Parent\n    - [/] **Review** ⏫ 🆔 20261210-abcd ^block\n        - Note\n        - [ ] Child\n- [ ] Sibling\n');
+            await wrapper.stampTaskId(task, '20261210-abcd', 'emoji');
+            expect(content.match(/20261210-abcd/g)).toHaveLength(1);
+        });
+        it('rejects a stale source line instead of rewriting another task', async () => {
+            const file = new MockTFile('test.md');
+            const content = '- [ ] Different task';
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(file);
+            mockApp.vault.process.mockImplementation(async (_file: unknown, fn: (s: string) => string) => fn(content));
+            await expect(wrapper.stampTaskId(createMockTask(), '20261210-abcd', 'emoji')).rejects.toThrow('source task changed');
         });
     });
 

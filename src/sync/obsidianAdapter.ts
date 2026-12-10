@@ -306,27 +306,13 @@ export class ObsidianAdapter {
 	 * same identities instead of minting new IDs and duplicating tasks.
 	 */
 	async writeBackIds(obsidianTasks: CommonTask[]): Promise<void> {
-		const { format, globalFilter } = await this.wrapper.getTasksPluginConfig();
+		const { format } = await this.wrapper.getTasksPluginConfig();
 		for (const task of obsidianTasks) {
 			const original = this.tasksById.get(task.uid);
-			if (!original) continue;
-			// Only write back if the original task had no ID
-			if (this.wrapper.extractId(original)) continue;
-
-			try {
-				const markdown = this.mapper.toMarkdown(
-					{ ...task, ...this.authoredText.get(task.uid) },
-					this.settings.syncTag,
-					format,
-					globalFilter,
-				);
-				await this.wrapper.updateTaskInVault(original, markdown);
-			} catch (error) {
-				console.error(
-					`[ObsidianAdapter] Failed to write back ID for task ${task.uid}:`,
-					error,
-				);
-			}
+			if (!original || this.wrapper.extractId(original)) continue;
+			// A failed stamp must abort before server writes; otherwise a retry
+			// could mint a different identity and create a duplicate VTODO.
+			await this.wrapper.stampTaskId(original, task.uid, format);
 		}
 	}
 
