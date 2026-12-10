@@ -7,6 +7,9 @@ import type { TaskStatus } from '../sync/types';
 type Result<T> = {ok: true; value: T} | {ok: false; error: {code: string; category: string}};
 type Observation = {providerEpoch: string; revision: number; generation: number; scopeRevision: number; semanticsRevision: number};
 type Status = 'open' | 'in-progress' | 'done' | 'cancelled';
+type Lifecycle = 'initializing' | 'ready' | 'failed' | 'disposed';
+type Recovery = 'none' | 'reread' | 'retry-same-request' | 'reconcile';
+type Event = Observation & {lifecycle: Lifecycle};
 export interface AbyssTask {
   target: string;
   revision: string;
@@ -25,12 +28,12 @@ export interface AbyssTask {
 }
 type Selector = {authoredId: string} | {source: {path: string; line: number}};
 type Mutation = {target: string; expectedRevision: string; requestId: string; expiresAt: number};
-type Receipt = {effects: 'unchanged'|'committed'|'partial'|'unknown'; recovery: string; next?: {target: string; task?: AbyssTask}};
-type MutationResult = {ok: true; receipt: Receipt} | {ok: false; error: {code: string}; effects: string; recovery: string};
+type Receipt = {effects: 'unchanged'|'committed'|'partial'|'unknown'; recovery: Recovery; next?: {target: string; task?: AbyssTask}};
+type MutationResult = {ok: true; receipt: Receipt} | {ok: false; error: {code: string}; effects: string; recovery: Recovery};
 export interface AbyssClient {
   info: {apiVersion: number; limits: {maxPageSize: number; maxRequestWindowMs: number}};
   ready(): Promise<Result<Observation>>;
-  subscribe(listener: (event: Observation & {lifecycle: string}) => void): Result<() => void>;
+  subscribe(listener: (event: Event) => void): Result<() => void>;
   dispose(): void;
   tasks: {
     list(query: {limit: number; cursor?: string}): Promise<Result<Observation & {items: readonly AbyssTask[]; nextCursor?: string}>>;
@@ -48,6 +51,9 @@ export function isAbyssProvider(value: unknown): value is AbyssProvider {
 function unwrap<T>(result: Result<T>): T {
   if (!result.ok) throw new Error('Abyss API: ' + result.error.code);
   return result.value;
+}
+function matchesStatus(current: Status, target: Status): boolean {
+  return current === target || (target === 'open' && current === 'in-progress');
 }
 function sameObservation(a: Observation, b: Observation): boolean {
   return a.providerEpoch === b.providerEpoch && a.revision === b.revision && a.generation === b.generation &&
@@ -86,7 +92,7 @@ export class AbyssTaskSource {
 
   async list(): Promise<ObsidianTask[]> {
     return this.withClient(async client => {
-      let latest: Observation | undefined;
+      let latest: Event | undefined;
       const unsubscribe = unwrap(client.subscribe(event => { latest = event; }));
       try {
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -109,10 +115,10 @@ export class AbyssTaskSource {
             if (cursor && seen.has(cursor)) throw new Error('Abyss returned a repeated cursor');
             if (cursor) seen.add(cursor);
           } while (cursor);
-          if (stale || !basis || !latest || !sameObservation(basis, latest)) continue;
+          if (stale || !basis || latest?.lifecycle !== 'ready' || !sameObservation(basis, latest)) continue;
           const tasks = await Promise.all(snapshots.map(async snapshot =>
             mapAbyssTask(snapshot, await this.readLine(snapshot.source.path, snapshot.source.line))));
-          if (latest && sameObservation(basis, latest)) return tasks;
+          if (latest?.lifecycle === 'ready' && sameObservation(basis, latest)) return tasks;
         }
         throw new Error('Abyss index changed during scan; refusing incomplete sync');
       } finally { unsubscribe(); }
@@ -131,7 +137,7 @@ export class AbyssTaskSource {
       if (resolved.type !== 'found') throw new Error('Abyss task resolution: ' + resolved.type);
       const current = resolved.task;
       const targetStatus: Status = desired === 'DONE' ? 'done' : desired === 'CANCELLED' ? 'cancelled' : 'open';
-      if (current.status === targetStatus || (targetStatus === 'open' && current.status === 'in-progress')) {
+      if (matchesStatus(current.status, targetStatus)) {
         return {task: mapAbyssTask(current, await this.readLine(current.source.path, current.source.line))};
       }
       const input = {
@@ -151,6 +157,10 @@ export class AbyssTaskSource {
       if (result.receipt.effects !== 'committed' && result.receipt.effects !== 'unchanged') {
         throw new Error('Abyss status mutation requires reconciliation: ' + result.receipt.effects);
       }
+      const recovery = result.receipt.recovery;
+      if (recovery === 'reconcile' || recovery === 'retry-same-request' || (recurringCompletion && recovery !== 'none')) {
+        throw new Error('Abyss status mutation requires reconciliation: ' + recovery);
+      }
       if (result.receipt.next) {
         const next = result.receipt.next.task ?? unwrap(await client.tasks.get(result.receipt.next.target));
         if (!next.authoredId || next.authoredId === task.id) {
@@ -160,7 +170,9 @@ export class AbyssTaskSource {
       }
       if (recurringCompletion) return {};
       const after = unwrap(await client.tasks.resolve(this.selector(task)));
-      if (after.type !== 'found') throw new Error('Abyss status committed but task cannot be read back');
+      if (after.type !== 'found' || !matchesStatus(after.task.status, targetStatus)) {
+        throw new Error('Abyss status committed but requested status cannot be read back');
+      }
       return {task: mapAbyssTask(after.task, await this.readLine(after.task.source.path, after.task.source.line))};
     });
   }

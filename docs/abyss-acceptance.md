@@ -9,3 +9,20 @@ Contract: https://github.com/flowing-abyss/obsidian-abyss-tasks/blob/2.4.0/API.m
 - Complete a recurring task; confirm next authored ID and no double completion. Test custom done, cancelled and reopened symbols, ambiguous IDs and provider failure. Validate create/update in real Obsidian with both plugins installed separately.
 - Verify time/duration round trips, including scheduled date plus duration and due date plus duration (RFC 5545 disallows DUE with DURATION). The latter uses an extension property. No date means time cannot be represented as a native DATE-TIME.
 - Run build, lint, Jest unit/full coverage, Radicale/Vikunja/Nextcloud/Baikal and WDIO. No live Abyss plugin or remote test server is currently available. Do not merge before these checks.
+
+## Lifecycle and status acceptance — 2026-12-10
+
+The Abyss provider owns task status and lifecycle transitions; this adapter observes them, not invents them. The single mutation entry point is AbyssTaskSource.setStatus; matchesStatus defines the equivalence used both before a write and after readback. A provider scan is accepted only with matching observations and a latest ready lifecycle, both before and after the raw vault line reads.
+
+| Input | Adapter outcome |
+|---|---|
+| Latest lifecycle initializing, failed or disposed | Discard staged pages; bounded retries, then error |
+| Desired TODO, current open or in-progress | No write |
+| Desired DONE or CANCELLED, current already matches | No write |
+| Desired status differs | Resolve current occurrence, use its revision and default symbol (or native recurring completion) |
+| Receipt partial/unknown, or recovery reconcile/retry-same-request | Reject; do not claim success |
+| Recurring completion with recovery other than none | Reject; reconcile first |
+| Settled recurring receipt with next occurrence | Return only a distinct authored ID |
+| Ordinary settled write | Reread and require the desired status; otherwise reject |
+
+Local regression evidence: exact prior source blob d87a92ccc7f77d33b993f85f3f929b646d72ee95 and taskSource blob 9cc9dceeaae83af032d19cfe321cf733fa02c1fd were reproduced by git hash-object. Node 22.16.0's test runner with TypeScript transpileModule and native node:assert: original 2 passed/3 failed; corrected eight tests 8 passed/0 failed. Corrected source blob 9ff0ed1e3f4a96f233979c5c0fafd97545cdf07f; test blob 470e5c426ebeb1b56326b3b3b8188ca6486d5c2d. The client is a synthetic API v1 fixture, not a real Abyss provider. This checks scan lifecycle, revision consistency, repeated cursors, cleanup, receipt recovery, status readback and next identity; it does not prove real vault mutation, project typecheck, Jest, recurrence semantics or all CalDAV acceptance. No automatic replay is introduced. Existing native toggle path retained.
