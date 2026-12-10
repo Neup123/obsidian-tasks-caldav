@@ -55,3 +55,9 @@ is not enforced coverage for the corrected revision. Resume by rerunning
 all four backend suites, full Jest coverage, build and lint, and WDIO if
 available, against the corrected revision in an isolated environment.
 Draft PR #2 stays open against integration; do not merge on this evidence.
+
+## Parent change planning — 2026-12-10
+
+The single inbound parent-change planner (src/sync/parentPlan.ts) selects indentation within a note or an explicit dependency if crossing notes or if another eligible dependency could override the new hierarchy. Independent dependencies are kept. Detach with another eligible dependency is ambiguous under the first-eligible-parent convention: reject and let the operator remove or change that dependency rather than silently deleting it. Unresolved incoming reparent targets also fail. The adapter propagates failed hierarchy changes rather than recording a successful baseline. No new persisted state.
+
+Local evidence: strict standalone TypeScript 5.8.3 compile (exit 0) and Node 22.16.0 test runner (8 passed, 0 failed) exercised the exact helper source blob c385af78a5aa21548e90924190e4f06e36a5e7ba with eight equivalent native assertions. Jest integration regression added but not executed. This does not cover the vault writer, CalDAV, live client, full Jest or project build. Fresh local git ls-remote and npm registry calls failed DNS on 2026-12-10.

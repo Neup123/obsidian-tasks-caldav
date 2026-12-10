@@ -205,6 +205,15 @@ describe('ObsidianAdapter', () => {
       expect(insertSubtask).toHaveBeenCalledWith(expect.objectContaining({id: 'parent-a', taskLocation: {path: 'Inbox.md'}}), expect.stringContaining('child'));
     });
 
+    it('fails before persisting an ambiguous detach instead of swallowing the error', async () => {
+      const updateTaskInVault = jest.fn().mockResolvedValue(undefined);
+      const adapter = new ObsidianAdapter({...dummyWrapper, updateTaskInVault} as unknown as ObsidianTasksWrapper, defaultSettings);
+      const dependent = {...child, dependsOn: ['parent-a','parent-b']};
+      const tasks = normalize(adapter, [withBody(parentA), withBody(parentB), withBody(dependent)]);
+      await expect(adapter.applyChanges([{type: 'update', task: {...tasks[2], parentUid: null}}])).rejects.toThrow('another synced dependency');
+      expect(updateTaskInVault).not.toHaveBeenCalled();
+    });
+
     it('writes a server-side cross-note reparent as a dependency without moving the note', async () => {
       const updateTaskInVault = jest.fn().mockResolvedValue(undefined);
       const reparentTaskInVault = jest.fn().mockResolvedValue(undefined);

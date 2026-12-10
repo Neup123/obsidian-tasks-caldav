@@ -5,6 +5,7 @@ import {
 	ObsidianTasksWrapper,
 } from "../tasks/obsidianTasksWrapper";
 import { ObsidianMapper } from "../tasks/obsidianMapper";
+import { planParentChange } from "./parentPlan";
 import { cleanTitle, cleanNotes, preserveAuthoredText, NotesCleaning } from "../utils/outboundText";
 import { generateTaskId } from "../utils/taskIdGenerator";
 import { stripTagIdentifier } from "../utils/tagIdentifier";
@@ -144,6 +145,7 @@ export class ObsidianAdapter {
 			}
 			common.parentUid = cursor ? null : parent;
 		}
+		for (const common of tasks) this.currentParents.set(common.uid, common.parentUid ?? null);
 		return tasks;
 	}
 
@@ -212,20 +214,18 @@ export class ObsidianAdapter {
 						const previousParent = this.currentParents.get(change.task.uid) ?? null;
 						const nextParent = change.task.parentUid ?? null;
 						const parent = nextParent ? references.get(nextParent) ?? this.wrapper.findTaskById(nextParent) : null;
-						const structural = this.structuralParents.get(change.task.uid) ?? null;
-						const sameNote = parent?.taskLocation.path === existingTask.taskLocation.path;
-						let dependsOn = [...(existingTask.dependsOn ?? [])];
-						if (previousParent !== nextParent) {
-							dependsOn = dependsOn.filter(id => id !== previousParent);
-							if (nextParent && (!sameNote || existingTask.dependsOn?.includes(previousParent ?? ''))) {
-								dependsOn = [nextParent, ...dependsOn.filter(id => id !== nextParent)];
-								if (structural) await this.wrapper.reparentTaskInVault(existingTask, null);
-							} else if (sameNote && parent) {
-								await this.wrapper.reparentTaskInVault(existingTask, parent);
-							} else if (structural) {
-								await this.wrapper.reparentTaskInVault(existingTask, null);
-							}
-						}
+						const known = new Set(references.keys());
+						if (parent && nextParent) known.add(nextParent);
+						const plan = planParentChange({
+							previous: previousParent, next: nextParent,
+							structural: this.structuralParents.get(change.task.uid) ?? null,
+							sameNote: parent?.taskLocation.path === writeTarget.taskLocation.path,
+							dependencies: existingTask.dependsOn ?? [],
+							known,
+						});
+						const dependsOn = plan.dependencies;
+						if (plan.move === 'detach') await this.wrapper.reparentTaskInVault(writeTarget, null);
+						if (plan.move === 'nest' && parent) await this.wrapper.reparentTaskInVault(writeTarget, parent);
 						const markdown = this.mapper.toMarkdown(
 							{ ...change.task, ...preserveAuthoredText(change.task, this.authoredText.get(change.task.uid), this.settings.notesCleaning), startDate: localStart, dependsOn, ...(writeTarget.abyssSource ? {statusSymbol: writeTarget.status.configuration.symbol} : {}) },
 							this.settings.syncTag,
@@ -286,7 +286,9 @@ export class ObsidianAdapter {
 						break;
 				}
 			} catch (error) {
-				if (change.type === "complete" || this.wrapper.usesAbyss?.()) throw error;
+				if (change.type === "complete" || this.wrapper.usesAbyss?.() ||
+					(change.type === "update" && (this.currentParents.get(change.task.uid) ?? null) !== (change.task.parentUid ?? null)) ||
+					(change.type === "create" && change.task.parentUid)) throw error;
 				console.error(
 					`Failed to apply ${change.type} for task ${change.task.uid}:`,
 					error,
