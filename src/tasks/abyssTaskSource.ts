@@ -94,6 +94,11 @@ export class AbyssTaskSource {
   }
 
   async list(): Promise<ObsidianTask[]> {
+    return this.listConsistent(tasks => Promise.resolve(tasks));
+  }
+
+  /** Keep the provider observation live until all associated vault reads finish. */
+  async listConsistent<T>(assemble: (tasks: ObsidianTask[]) => Promise<T>): Promise<T> {
     return this.withClient(async client => {
       let latest: Event | undefined;
       const unsubscribe = unwrap(client.subscribe(event => { latest = event; }));
@@ -121,7 +126,9 @@ export class AbyssTaskSource {
           if (stale || !basis || latest?.lifecycle !== 'ready' || !sameObservation(basis, latest)) continue;
           const tasks = await Promise.all(snapshots.map(async snapshot =>
             mapAbyssTask(snapshot, await this.readLine(snapshot.source.path, snapshot.source.line))));
-          if (latest?.lifecycle === 'ready' && sameObservation(basis, latest)) return tasks;
+          if (latest?.lifecycle !== 'ready' || !sameObservation(basis, latest)) continue;
+          const assembled = await assemble(tasks);
+          if (latest?.lifecycle === 'ready' && sameObservation(basis, latest)) return assembled;
         }
         throw new Error('Abyss index changed during scan; refusing incomplete sync');
       } finally { unsubscribe(); }

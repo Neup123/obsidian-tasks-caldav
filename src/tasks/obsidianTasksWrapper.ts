@@ -474,7 +474,14 @@ export class ObsidianTasksWrapper {
      * Groups tasks by file to avoid re-reading the same file multiple times.
      */
     async getAllTasksWithBody(): Promise<TaskWithBody[]> {
-        if (this.abyss) this.abyssCache = await this.abyss.list();
+        if (this.abyss) {
+            const scan = await this.abyss.listConsistent(async tasks => ({
+                tasks,
+                inputs: await this.loadBodies(tasks, true),
+            }));
+            this.abyssCache = scan.tasks;
+            return scan.inputs;
+        }
         return this.loadBodies(this.getAllTasks());
     }
 
@@ -498,13 +505,14 @@ export class ObsidianTasksWrapper {
      * Pair tasks with their body text by reading vault files.
      * Groups tasks by file to avoid re-reading the same file multiple times.
      */
-    private async loadBodies(tasks: ObsidianTask[]): Promise<TaskWithBody[]> {
+    private async loadBodies(tasks: ObsidianTask[], requireComplete = false): Promise<TaskWithBody[]> {
         const result: TaskWithBody[] = [];
 
         const tasksByFile = new Map<string, ObsidianTask[]>();
         for (const task of tasks) {
             const filePath = this.resolveTaskPath(task);
             if (filePath === null) {
+                if (requireComplete) throw new Error('Abyss task has no resolvable path');
                 continue;
             }
             if (!tasksByFile.has(filePath)) {
@@ -517,6 +525,7 @@ export class ObsidianTasksWrapper {
             try {
                 const file = this.app.vault.getAbstractFileByPath(filePath);
                 if (!file || !(file instanceof TFile)) {
+                    if (requireComplete) throw new Error('Abyss task file missing: ' + filePath);
                     for (const task of fileTasks) {
                         result.push({ task, body: '' });
                     }
@@ -535,6 +544,9 @@ export class ObsidianTasksWrapper {
 
                 for (let i = 0; i < located.length; i++) {
                     const { task, line } = located[i];
+                    if (requireComplete && (line < 0 || line !== task.taskLocation._lineNumber || lines[line] !== task.originalMarkdown)) {
+                        throw new Error('Abyss source changed during associated vault read: ' + filePath);
+                    }
                     if (line === -1) {
                         result.push({ task, body: '' });
                         continue;
@@ -554,6 +566,7 @@ export class ObsidianTasksWrapper {
                     });
                 }
             } catch (error) {
+                if (requireComplete) throw error;
                 console.error(`[ObsidianTasksWrapper] Failed to read file for body: ${filePath}`, error);
                 for (const task of fileTasks) {
                     result.push({ task, body: '' });

@@ -67,6 +67,41 @@ describe('ObsidianTasksWrapper', () => {
         wrapper = new ObsidianTasksWrapper(mockApp as unknown as App);
     });
 
+    describe('Abyss associated vault reads', () => {
+        function attachAbyss(tasks: ObsidianTask[]): void {
+            const source = {
+                listConsistent: async (assemble: (items: ObsidianTask[]) => Promise<unknown>) => assemble(tasks),
+            };
+            (wrapper as unknown as { abyss: typeof source }).abyss = source;
+        }
+
+        it('assembles notes under a consistent scan and caches only accepted tasks', async () => {
+            const raw = '- [ ] Review';
+            const task = createMockTask({ abyssSource: true, originalMarkdown: raw, taskLocation: {path:'test.md',_lineNumber:0} });
+            attachAbyss([task]);
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(new MockTFile('test.md'));
+            mockApp.vault.read.mockResolvedValue(raw + '\n    - Note');
+            await expect(wrapper.getAllTasksWithBody()).resolves.toEqual([{task, body:'Note'}]);
+            expect(wrapper.getAllTasks()).toEqual([task]);
+        });
+
+        it('rejects a missing file instead of treating its notes as empty', async () => {
+            const task = createMockTask({ abyssSource: true });
+            attachAbyss([task]);
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(null);
+            await expect(wrapper.getAllTasksWithBody()).rejects.toThrow('file missing');
+            expect(wrapper.getAllTasks()).toEqual([]);
+        });
+
+        it('rejects a changed line even if its ID matches', async () => {
+            const task = createMockTask({ abyssSource: true, id:'same', originalMarkdown:'- [ ] Old 🆔 same', taskLocation:{path:'test.md',_lineNumber:0} });
+            attachAbyss([task]);
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(new MockTFile('test.md'));
+            mockApp.vault.read.mockResolvedValue('- [ ] New 🆔 same');
+            await expect(wrapper.getAllTasksWithBody()).rejects.toThrow('source changed');
+        });
+    });
+
     describe('filterTasks', () => {
         const tasks: ObsidianTask[] = [
             createMockTask({ description: 'Not done task 1', isDone: false }),

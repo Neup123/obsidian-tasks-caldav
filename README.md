@@ -230,7 +230,7 @@ In settings, choose Auto-detect, Obsidian Tasks, or Abyss Tasks (API v1, tested 
 
 ### CalDAV text format
 
-Titles sent to CalDAV are projected to plain text. Wiki/Markdown links contribute readable labels; the vault keeps its authored syntax when IDs are assigned or unrelated server fields change. In settings, **CalDAV notes format** defaults to Keep standard Markdown (remove wiki links, highlights, comments and block IDs); Plain text removes common standard Markdown too; Unchanged preserves notes. Code examples are treated as literal text. See [text format acceptance](docs/text-format-acceptance.md).
+Titles sent to CalDAV are projected to plain text. Wiki/Markdown links contribute readable labels; the vault keeps its authored syntax when IDs are assigned or unrelated server fields change. In settings, **CalDAV notes format** defaults to Keep standard Markdown (remove wiki links, highlights, comments and block IDs); Plain text removes common standard Markdown too; Unchanged preserves notes. Code examples are treated as literal text. See [text format acceptance](docs/text-format-acceptance.md). See also [pre-live acceptance gate](docs/pre-live-gate.md).
 
 ### Obsidian description links
 

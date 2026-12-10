@@ -62,6 +62,31 @@ describe('Abyss scan and mutation safety', () => {
     assert.deepEqual(f.cleanup(), {disposed: 1, unsubscribed: 1});
   });
 
+  it('keeps the subscription active during associated vault reads and retries stale results', async () => {
+    const f = fixture();
+    let revision = 1;
+    let assemblies = 0;
+    f.client.tasks.list = async () => success({...observation, revision, items: [{...task, markdownTitle: 'Version ' + revision}]});
+    const result = await f.source.listConsistent(async tasks => {
+      assemblies++;
+      assert.deepEqual(f.cleanup(), {disposed: 0, unsubscribed: 0});
+      if (revision === 1) {
+        revision = 2;
+        f.emit('ready', revision);
+      }
+      return tasks.map(t => t.description);
+    });
+    assert.deepEqual(result, ['Version 2']);
+    assert.equal(assemblies, 2);
+    assert.deepEqual(f.cleanup(), {disposed: 1, unsubscribed: 1});
+  });
+
+  it('rejects a failed vault read without returning a partial snapshot', async () => {
+    const f = fixture();
+    await assert.rejects(f.source.listConsistent(async () => { throw new Error('Vault read failed'); }), /Vault read failed/);
+    assert.deepEqual(f.cleanup(), {disposed: 1, unsubscribed: 1});
+  });
+
   it('does not accept a page after the provider leaves ready with the same observation', async () => {
     const f = fixture();
     f.client.tasks.list = async () => {
