@@ -112,4 +112,69 @@ describe('Fork acceptance with '+(abyss?'Abyss 2.4.0':'Tasks'), function () {
     await syncNow();
     expect(await serverTasks(calendarName)).toHaveLength(3);
   });
+
+  it('syncs cross-note dependencies and reparenting, and verifies native completion', async function () {
+    const parentLine = (await vaultText()).split('\n').find(line=>line.includes('Fork acceptance parent'))!;
+    const parentId = parentLine.match(/🆔\s+(\S+)/)?.[1];
+    if (!parentId) throw new Error('Parent has no authored ID');
+    const otherParent = 'Fork other parent';
+    const crossChild = 'Fork cross note child';
+    await browser.executeObsidian(async ({app}, args) => {
+      await app.vault.create('Other.md', '- [ ] '+args.otherParent+' #sync\n- [ ] '+args.crossChild+' #sync ⛔ '+args.parentId);
+    }, {otherParent,crossChild,parentId});
+    await waitForProvider(otherParent);
+    await waitForProvider(crossChild);
+    await syncNow();
+    await browser.waitUntil(async()=> (await serverTasks(calendarName)).some(x=>x.todo.getFirstPropertyValue('summary')===crossChild),{timeout:20000,interval:500});
+    const rows = await serverTasks(calendarName);
+    const parent = rows.find(x=>x.todo.getFirstPropertyValue('summary')===parentTitle)!;
+    const second = rows.find(x=>x.todo.getFirstPropertyValue('summary')===otherParent)!;
+    const child = rows.find(x=>x.todo.getFirstPropertyValue('summary')===crossChild)!;
+    expect(child.todo.getFirstPropertyValue('related-to')).toBe(parent.todo.getFirstPropertyValue('uid'));
+    child.todo.updatePropertyWithValue('related-to',second.todo.getFirstPropertyValue('uid')!);
+    await putVtodo(calendarName,String(child.todo.getFirstPropertyValue('uid')),child.root.toString());
+    await syncNow();
+    const otherText = await browser.executeObsidian(async ({app})=>app.vault.read(app.vault.getAbstractFileByPath('Other.md') as any));
+    const secondId = otherText.split('\n').find(line=>line.includes(otherParent))?.match(/🆔\s+(\S+)/)?.[1];
+    expect(secondId).toBeTruthy();
+    expect(otherText.split('\n').find(line=>line.includes(crossChild))).toContain('⛔ '+secondId);
+    await syncNow();
+    const after = await serverTasks(calendarName);
+    expect(after.find(x=>x.todo.getFirstPropertyValue('summary')===crossChild)?.todo.getFirstPropertyValue('related-to')).toBe(second.todo.getFirstPropertyValue('uid'));
+    const target = after.find(x=>x.todo.getFirstPropertyValue('summary')===childTitle)!;
+    target.todo.updatePropertyWithValue('status','COMPLETED');
+    target.todo.updatePropertyWithValue('completed',ICAL.Time.fromJSDate(new Date(),true));
+    target.todo.updatePropertyWithValue('percent-complete',100);
+    await putVtodo(calendarName,String(target.todo.getFirstPropertyValue('uid')),target.root.toString());
+    await syncNow();
+    await browser.waitUntil(async()=> /^\s*- \[x\].*Fork acceptance child/m.test(await vaultText()),{timeout:20000,interval:500,timeoutMsg:'native completion did not reach the vault'});
+  });
+
+  it('uses the native recurring completion path and keeps distinct occurrence identities', async function () {
+    const recurring = 'Fork recurring check';
+    await browser.executeObsidian(async ({app}, title) => {
+      const file=app.vault.getAbstractFileByPath('Tasks.md') as any;
+      await app.vault.append(file,'\n- [ ] '+title+' #sync 🔁 every day 📅 2027-01-03');
+    },recurring);
+    await waitForProvider(recurring);
+    await syncNow();
+    await browser.waitUntil(async()=> (await serverTasks(calendarName)).some(x=>x.todo.getFirstPropertyValue('summary')===recurring),{timeout:20000,interval:500});
+    const row=(await serverTasks(calendarName)).find(x=>x.todo.getFirstPropertyValue('summary')===recurring)!;
+    expect(row.todo.getFirstPropertyValue('rrule')?.toString()).toContain('FREQ=DAILY');
+    row.todo.updatePropertyWithValue('status','COMPLETED');
+    row.todo.updatePropertyWithValue('completed',ICAL.Time.fromJSDate(new Date(),true));
+    row.todo.updatePropertyWithValue('percent-complete',100);
+    await putVtodo(calendarName,String(row.todo.getFirstPropertyValue('uid')),row.root.toString());
+    await syncNow();
+    await browser.waitUntil(async()=> {
+      const lines=(await vaultText()).split('\n').filter(l=>l.includes(recurring));
+      return lines.length===2 && lines.some(l=>l.includes('[x]')) && lines.some(l=>l.includes('[ ]'));
+    },{timeout:20000,interval:500,timeoutMsg:'native recurrence did not create exactly two occurrences'});
+    await syncNow();
+    const lines=(await vaultText()).split('\n').filter(l=>l.includes(recurring));
+    expect(lines).toHaveLength(2);
+    const ids=lines.map(l=>l.match(/🆔\s+(\S+)/)?.[1]).filter(Boolean);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+  });
 });
