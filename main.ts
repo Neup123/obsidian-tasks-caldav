@@ -387,7 +387,7 @@ class CalDAVSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Task source')
-			.setDesc('Automatic selection prefers the Tasks plugin when both are enabled. Select the Abyss plugin for extended time fields.')
+			.setDesc('Automatic selection prefers the original task provider when both are enabled. The alternative provider supports extended time fields.')
 			.addDropdown(dropdown => dropdown.addOption('auto', 'Auto-detect').addOption('tasks', 'Tasks').addOption('abyss', 'Abyss')
 				.setValue(this.plugin.settings.taskSource ?? 'auto')
 				.onChange(async value => {
