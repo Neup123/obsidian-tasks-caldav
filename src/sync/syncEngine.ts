@@ -46,11 +46,13 @@ export class SyncEngine {
 	private storage: SyncStorage;
 	private caldavAdapter: CalDAVAdapter;
 	private obsidianAdapter: ObsidianAdapter;
+	private taskWrapper: ObsidianTasksWrapper;
 
 	constructor(app: App, calendar: CalendarMapping, settings: CalDAVSettings) {
 		this.calendar = calendar;
 		this.settings = settings;
-		const wrapper = new ObsidianTasksWrapper(app);
+		const wrapper = new ObsidianTasksWrapper(app, settings.taskSource ?? 'auto');
+		this.taskWrapper = wrapper;
 		this.storage = new SyncStorage(app, storageIdForCalendar(calendar));
 		this.caldavAdapter = new CalDAVAdapter(
 			new CalDAVClientDirect(calendar),
@@ -61,15 +63,18 @@ export class SyncEngine {
 			newTasksDestination: settings.newTasksDestination,
 			newTasksSection: settings.newTasksSection,
 			includeObsidianLink: settings.includeObsidianLink,
+			notesCleaning: settings.notesCleaning,
 			getVaultName: () => app.vault.getName(),
 		});
 	}
 
 	async initialize(): Promise<boolean> {
 		if (!this.obsidianAdapter.isReady()) {
-			new Notice("Tasks plugin required for sync");
+			new Notice("Enable the selected task source before syncing");
 			return false;
 		}
+		this.caldavAdapter.setExtendedFields(this.taskWrapper.usesAbyss?.() ?? false);
+		this.caldavAdapter.setLinkFormat(this.settings.obsidianLinkFormat ?? 'raw');
 		await this.storage.initialize();
 		return true;
 	}
@@ -94,6 +99,9 @@ export class SyncEngine {
 
 			this.completePulledIdentities(applicable, idMapping);
 			this.healUnmappedVaultMatches(caldavTasks, obsidianTasks, idMapping);
+			for (const task of caldavTasks) {
+				if (task.caldavParentId) task.parentUid = idMapping.caldavUidToTaskId[task.caldavParentId] ?? task.caldavParentId;
+			}
 
 			const progress: SyncProgress = {
 				pullDone: 0,
@@ -364,9 +372,10 @@ export class SyncEngine {
 	 * persisted copy is both dead weight and a leak of server identity.
 	 */
 	private forBaseline(task: CommonTask): CommonTask {
-		if (task.caldavId === undefined) return task;
 		const copy = { ...task };
 		delete copy.caldavId;
+		delete copy.caldavParentId;
+		delete copy.dependsOn;
 		return copy;
 	}
 

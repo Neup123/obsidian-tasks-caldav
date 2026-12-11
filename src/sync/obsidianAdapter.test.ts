@@ -34,6 +34,7 @@ const dummyWrapper = {
   findTaskById: jest.fn().mockReturnValue(null),
   createTask: jest.fn().mockResolvedValue(undefined),
   updateTaskInVault: jest.fn().mockResolvedValue(undefined),
+  stampTaskId: jest.fn().mockResolvedValue(undefined),
   initialize: jest.fn().mockReturnValue(true),
   getTaskId: jest.fn(),
   getToggleCommand: jest.fn().mockReturnValue(null),
@@ -160,6 +161,113 @@ describe('ObsidianAdapter', () => {
 
       expect(tasks).toHaveLength(1);
       expect(tasks[0].uid).toBe(`${today}-abcd`);
+    });
+  });
+
+  describe('subtask relations', () => {
+    const normalize = (adapter: ObsidianAdapter, inputs: TaskWithBody[]) =>
+      adapter.normalize(inputs, task => task.id || null);
+    const parentA = makeTask({id: 'parent-a'});
+    const parentB = makeTask({id: 'parent-b'});
+    const child = makeTask({id: 'child'});
+    it('normalizes indentation and changing indentation to a new parent', () => {
+      const adapter = new ObsidianAdapter(dummyWrapper, defaultSettings);
+      const first = normalize(adapter, [withBody(parentA), withBody(parentB), {task: child, body: '', parentTask: parentA}]);
+      expect(first[2].parentUid).toBe('parent-a');
+      const second = normalize(adapter, [withBody(parentA), withBody(parentB), {task: child, body: '', parentTask: parentB}]);
+      expect(second[2].parentUid).toBe('parent-b');
+      expect(normalize(adapter, [withBody(parentA), withBody(child)])[1].parentUid).toBeNull();
+    });
+
+    it('normalizes cross-note dependencies and changes to the dependency', () => {
+      const adapter = new ObsidianAdapter(dummyWrapper, defaultSettings);
+      const dependent = makeTask({id: 'child', dependsOn: ['parent-a'], taskLocation: {path: 'Other.md'}});
+      const before = normalize(adapter, [withBody(parentA), withBody(parentB), withBody(dependent)]);
+      expect(before[2].parentUid).toBe('parent-a');
+      const after = normalize(adapter, [withBody(parentA), withBody(parentB), withBody({...dependent, dependsOn: ['parent-b']})]);
+      expect(after[2].parentUid).toBe('parent-b');
+      expect(normalize(adapter, [withBody(parentA), withBody({...dependent, dependsOn: []})])[1].parentUid).toBeNull();
+    });
+
+    it('does not export cycles as CalDAV hierarchy', () => {
+      const adapter = new ObsidianAdapter(dummyWrapper, defaultSettings);
+      const tasks = normalize(adapter, [withBody({...parentA, dependsOn: ['parent-b']}), withBody({...parentB, dependsOn: ['parent-a']})]);
+      expect(tasks.map(task => task.parentUid)).toEqual([null, null]);
+    });
+
+    it('uses the Abyss-configured status symbol on incoming task creation', async () => {
+      const createTask = jest.fn().mockResolvedValue(undefined);
+      const getAbyssStatusSymbol = jest.fn().mockResolvedValue('-');
+      const adapter = new ObsidianAdapter({...dummyWrapper, createTask, getAbyssStatusSymbol} as unknown as ObsidianTasksWrapper, defaultSettings);
+      const [task] = normalize(adapter, [withBody(child)]);
+      await adapter.applyChanges([{type: 'create', task: {...task, status: 'CANCELLED'}}]);
+      expect(getAbyssStatusSymbol).toHaveBeenCalledWith('CANCELLED');
+      expect(createTask).toHaveBeenCalledWith(expect.stringContaining('- [-]'), 'Inbox.md', undefined);
+    });
+
+    it('creates parent before child even when cache has not refreshed', async () => {
+      const createTask = jest.fn().mockResolvedValue(undefined);
+      const insertSubtask = jest.fn().mockResolvedValue(undefined);
+      const adapter = new ObsidianAdapter({...dummyWrapper, createTask, insertSubtask} as unknown as ObsidianTasksWrapper, defaultSettings);
+      const [p, c] = normalize(adapter, [withBody(parentA), {task: child, body: '', parentTask: parentA}]);
+      const target = new ObsidianAdapter({...dummyWrapper, createTask, insertSubtask} as unknown as ObsidianTasksWrapper, defaultSettings);
+      await target.applyChanges([{type: 'create', task: c}, {type: 'create', task: p}]);
+      expect(createTask).toHaveBeenCalledTimes(1);
+      expect(insertSubtask).toHaveBeenCalledWith(expect.objectContaining({id: 'parent-a', taskLocation: {path: 'Inbox.md'}}), expect.stringContaining('child'));
+    });
+
+    it('fails before persisting an ambiguous detach instead of swallowing the error', async () => {
+      const updateTaskInVault = jest.fn().mockResolvedValue(undefined);
+      const adapter = new ObsidianAdapter({...dummyWrapper, updateTaskInVault} as unknown as ObsidianTasksWrapper, defaultSettings);
+      const dependent = {...child, dependsOn: ['parent-a','parent-b']};
+      const tasks = normalize(adapter, [withBody(parentA), withBody(parentB), withBody(dependent)]);
+      await expect(adapter.applyChanges([{type: 'update', task: {...tasks[2], parentUid: null}}])).rejects.toThrow('another synced dependency');
+      expect(updateTaskInVault).not.toHaveBeenCalled();
+    });
+
+    it('writes a server-side cross-note reparent as a dependency without moving the note', async () => {
+      const updateTaskInVault = jest.fn().mockResolvedValue(undefined);
+      const reparentTaskInVault = jest.fn().mockResolvedValue(undefined);
+      const adapter = new ObsidianAdapter({...dummyWrapper, updateTaskInVault, reparentTaskInVault} as unknown as ObsidianTasksWrapper, defaultSettings);
+      const dependent = {...child, taskLocation: {path: 'Other.md'}, dependsOn: ['parent-a']};
+      const tasks = normalize(adapter, [withBody(parentA), withBody(parentB), withBody(dependent)]);
+      await adapter.applyChanges([{type: 'update', task: {...tasks[2], parentUid: 'parent-b'}}]);
+      expect(updateTaskInVault).toHaveBeenCalledWith(dependent, expect.stringContaining('⛔ parent-b'));
+      expect(updateTaskInVault).not.toHaveBeenCalledWith(dependent, expect.stringContaining('⛔ parent-a'));
+      expect(reparentTaskInVault).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('outbound text projection', () => {
+    it('cleans the normalized text but stamps only the identity of the original task', async () => {
+      const stampTaskId = jest.fn().mockResolvedValue(undefined);
+      const updateTaskInVault = jest.fn().mockResolvedValue(undefined);
+      const wrapper = {...dummyWrapper, stampTaskId, updateTaskInVault} as unknown as ObsidianTasksWrapper;
+      const adapter = new ObsidianAdapter(wrapper, defaultSettings);
+      const task = makeTask({id: '', description: '**Review** [[Note|plan]]', originalMarkdown: '- [ ] **Review** [[Note|plan]]'});
+      const [normalized] = adapter.normalize([withBody(task, '==note==')], () => null);
+      expect(normalized.title).toBe('Review plan');
+      expect(normalized.body).toBe('note');
+      await adapter.writeBackIds([normalized]);
+      expect(stampTaskId).toHaveBeenCalledWith(task, normalized.uid, 'emoji');
+      expect(updateTaskInVault).not.toHaveBeenCalled();
+    });
+
+    it('keeps authored text on an unrelated inbound change', async () => {
+      let written = '';
+      const updateTaskInVault = jest.fn().mockImplementation((_task: ObsidianTask, markdown: string) => {
+        written = markdown; return Promise.resolve();
+      });
+      const adapter = new ObsidianAdapter({...dummyWrapper, updateTaskInVault} as unknown as ObsidianTasksWrapper, defaultSettings);
+      const task = makeTask({id: 'task-a', description: '[[Note|Plan]]'});
+      const [normalized] = adapter.normalize([withBody(task, '==note==')], item => item.id);
+      await adapter.applyChanges([{type: 'update', task: {...normalized, dueDate: '2026-12-10'}}]);
+      expect(written).toContain('[[Note|Plan]]');
+      expect(written).toContain('==note==');
+      expect(written).toContain('2026-12-10');
+      await adapter.applyChanges([{type: 'update', task: {...normalized, title: 'Edited remotely', body: 'New remote notes'}}]);
+      expect(written).toContain('Edited remotely');
+      expect(written).toContain('New remote notes');
     });
   });
 
@@ -346,23 +454,18 @@ describe('ObsidianAdapter', () => {
     });
 
     it('writes back a generated id in the configured format', async () => {
-      let written = '';
-      const updateTaskInVault = jest.fn().mockImplementation((_t: unknown, markdown: string) => { written = markdown; return Promise.resolve(); });
+      const stampTaskId = jest.fn().mockResolvedValue(undefined);
       const noIdTask = makeTask({ id: '', originalMarkdown: '- [ ] New task #sync' });
       const wrapper = {
         ...dummyWrapper,
         extractId: jest.fn().mockReturnValue(null),
-        updateTaskInVault,
+        stampTaskId,
         getTasksPluginConfig: jest.fn().mockResolvedValue({ format: 'dataview', globalFilter: '' }),
       } as unknown as ObsidianTasksWrapper;
       const adapter = new ObsidianAdapter(wrapper, { syncTag: 'sync', newTasksDestination: 'Inbox.md' });
-
       const [normalized] = adapter.normalize([withBody(noIdTask)], () => null);
       await adapter.writeBackIds([normalized]);
-
-      expect(updateTaskInVault).toHaveBeenCalledTimes(1);
-      expect(written).toContain('[id:: ');
-      expect(written).not.toContain('🆔');
+      expect(stampTaskId).toHaveBeenCalledWith(noIdTask, normalized.uid, 'dataview');
     });
   });
 

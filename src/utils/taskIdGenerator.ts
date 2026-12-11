@@ -70,3 +70,15 @@ export function extractTaskId(taskText: string): string | null {
 export function isValidTaskId(id: string): boolean {
   return /^\d{8}-[0-9a-f]{3,}$/.test(id);
 }
+
+/** Insert only the generated ID; leave all authored metadata and block IDs intact. */
+export function stampTaskIdInLine(line: string, id: string, format: 'emoji' | 'dataview'): string {
+  if (!isValidTaskId(id) || /\r?\n/.test(line)) throw new Error('Invalid task ID or source line');
+  const existing = extractTaskId(line)?.trim();
+  if (existing === id) return line;
+  if (existing !== undefined) throw new Error('Task already has a different ID');
+  const suffix = /(?:[ \t]+\^[A-Za-z0-9-]+)?[ \t]*\r?$/.exec(line);
+  const index = suffix?.index ?? line.length;
+  const marker = format === 'dataview' ? `[id:: ${id}]` : `🆔 ${id}`;
+  return line.slice(0, index) + ' ' + marker + line.slice(index);
+}

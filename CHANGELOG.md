@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Features
+
+- Subtask hierarchy via indentation and Tasks dependencies (upstream #61,
+  adapted from upstream PR #100); CalDAV parent relations use `RELATED-TO;RELTYPE=PARENT`.
+
 ### Bug Fixes
 
 - **Fixed off-by-one priority mapping.** obsidian-tasks encodes priority as an enum where `None` sits mid-range, so every level was shifted: tasks without a priority were pushed as `PRIORITY:5` (arriving as `!!` in Apple Reminders, and coming back on every sync), and 🔺 Highest tasks lost their priority entirely (#161).

@@ -12,6 +12,11 @@ export interface CommonTask {
   // Absent on Obsidian-sourced tasks.
   caldavId?: string;
   title: string;
+  /** Abyss-only wall-clock time and estimated duration; undefined means unmanaged. */
+  timeOfDay?: string | null;
+  durationMinutes?: number | null;
+  /** Local checkbox symbol for custom Abyss statuses; never participates in diff. */
+  statusSymbol?: string;
   status: TaskStatus;
   dueDate: string | null;       // 'YYYY-MM-DD'
   startDate: string | null;     // 'YYYY-MM-DD'
@@ -24,6 +29,13 @@ export interface CommonTask {
   // Outbound-only: set by ObsidianAdapter when includeObsidianLink is enabled.
   // Never populated on inbound, and must not participate in diff equality.
   obsidianUrl?: string;
+  // Parent task's sync UID for subtask hierarchy. null/absent = top-level.
+  // Maps to VTODO RELATED-TO;RELTYPE=PARENT on the CalDAV side.
+  parentUid?: string | null;
+  // Inbound raw identity, resolved again after newly pulled tasks receive local IDs.
+  caldavParentId?: string;
+  // Local-only dependency metadata, retained when rewriting vault markdown.
+  dependsOn?: string[];
 }
 
 export interface SyncChange {

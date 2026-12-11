@@ -155,6 +155,21 @@ Indented bullet points below a task are synced as the VTODO DESCRIPTION field:
 
 These notes round-trip to/from CalDAV clients like Thunderbird or Tasks.org.
 
+### Subtasks
+
+Indent a checkbox below a synced task, or add a Tasks dependency referencing a
+synced parent's task ID (including a parent in a different note). Both create
+a VTODO parent relationship. A child inherits eligibility from a synced parent.
+Changing indentation or the dependency changes the relationship; removing the
+parent detaches it. Server-created children are nested under a known parent;
+cross-note reparenting uses the Tasks dependency field to keep the child in its
+existing note. An explicit eligible dependency takes precedence over indentation;
+if multiple dependencies are present, the first eligible one represents the
+single CalDAV parent. Other dependencies stay local. Cycles are not exported.
+Completion does not cascade.
+
+For upgrade and validation, see [Subtask acceptance](docs/subtask-acceptance.md).
+
 ## Troubleshooting
 
 ### Sync reports success but nothing changes
@@ -208,3 +223,15 @@ See [CLAUDE.md](CLAUDE.md) for architecture details and testing guidelines.
 ## License
 
 MIT
+
+### Alternative task source (Abyss Tasks)
+
+In settings, choose Auto-detect, Obsidian Tasks, or Abyss Tasks (API v1, tested contract from 2.4.0). Auto prefers Obsidian Tasks when both are enabled. Abyss uses a consistent paginated snapshot and native revision-bound status mutations. Time is a floating wall-clock time on the scheduled date or due date. Duration is DURATION when DTSTART exists without DUE; otherwise X-OBSIDIAN-DURATION preserves the estimate without violating RFC 5545. Time without a date uses X-OBSIDIAN-TIME. See [Abyss acceptance](docs/abyss-acceptance.md).
+
+### CalDAV text format
+
+Titles sent to CalDAV are projected to plain text. Wiki/Markdown links contribute readable labels; the vault keeps its authored syntax when IDs are assigned or unrelated server fields change. In settings, **CalDAV notes format** defaults to Keep standard Markdown (remove wiki links, highlights, comments and block IDs); Plain text removes common standard Markdown too; Unchanged preserves notes. Code examples are treated as literal text. See [text format acceptance](docs/text-format-acceptance.md). See also [pre-live acceptance gate](docs/pre-live-gate.md).
+
+### Obsidian description links
+
+Enable Include Obsidian link in synced tasks, then select Markdown link at end to append `[Open in Obsidian](obsidian://...)` after a blank line. Raw URL at end remains the default. Older prepended URLs are recognized on pull and moved to the end on the next write. The separate VTODO URL property is unchanged. Generated links are stripped on pull; changes to the setting apply on the next task write, not a bulk rewrite.

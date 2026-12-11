@@ -30,6 +30,9 @@ export async function loadSettingsFrom(io: SettingsIO): Promise<CalDAVSettings> 
 export function resolveSettings(loaded: unknown): CalDAVSettings {
   const data = isPlainObject(loaded) ? loaded : {};
   const settings = { ...DEFAULT_CALDAV_SETTINGS, ...data } as CalDAVSettings;
+  if (!['auto', 'tasks', 'abyss'].includes(settings.taskSource ?? '')) settings.taskSource = 'auto';
+  if (!['markdown', 'plain', 'none'].includes(settings.notesCleaning ?? '')) settings.notesCleaning = 'markdown';
+  if (settings.obsidianLinkFormat !== 'markdown' && settings.obsidianLinkFormat !== 'raw') settings.obsidianLinkFormat = 'raw';
   settings.calendars = Array.isArray(data.calendars)
     ? (data.calendars as CalendarMapping[])
     : data.serverUrl

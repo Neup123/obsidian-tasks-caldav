@@ -2,7 +2,7 @@ import { FetchHttpClient } from './fetchHttpClient';
 import * as crypto from 'crypto';
 
 export const RADICALE = {
-  baseUrl: 'http://localhost:5232',
+  baseUrl: process.env.CALDAV_TEST_RADICALE_URL ?? 'http://localhost:5232',
   username: 'testuser',
   password: 'testpass',
   calendarName: 'e2e-tasks',

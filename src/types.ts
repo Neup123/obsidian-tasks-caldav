@@ -1,3 +1,7 @@
+import type { ObsidianLinkFormat } from './utils/obsidianDescriptionLink';
+import type { TaskSource } from './tasks/taskSource';
+import type { NotesCleaning } from './utils/outboundText';
+
 export type SyncDirection = 'bidirectional' | 'pull' | 'push';
 
 export interface CalendarMapping {
@@ -27,6 +31,7 @@ export interface CalendarMapping {
 
 export interface CalDAVSettings {
   calendars: CalendarMapping[];
+  taskSource?: TaskSource;
   syncInterval: number;
   newTasksDestination: string;
   newTasksSection?: string;
@@ -35,6 +40,8 @@ export interface CalDAVSettings {
   syncCompletedTasks: boolean;
   deleteBehavior: 'ask' | 'deleteCalDAV' | 'deleteObsidian' | 'keepBoth';
   includeObsidianLink: boolean;
+  obsidianLinkFormat?: ObsidianLinkFormat;
+  notesCleaning?: NotesCleaning;
   showAutoSyncNotifications: boolean;
   /**
    * Keep passwords inside data.json instead of Obsidian's secret storage.
@@ -52,6 +59,7 @@ export interface CalDAVSettings {
 
 export const DEFAULT_CALDAV_SETTINGS: CalDAVSettings = {
   calendars: [],
+  taskSource: 'auto',
   syncInterval: 5,
   newTasksDestination: 'Inbox.md',
   newTasksSection: undefined,
@@ -60,6 +68,8 @@ export const DEFAULT_CALDAV_SETTINGS: CalDAVSettings = {
   syncCompletedTasks: false,
   deleteBehavior: 'ask',
   includeObsidianLink: false,
+  obsidianLinkFormat: 'raw',
+  notesCleaning: 'markdown',
   showAutoSyncNotifications: false,
 };
 
