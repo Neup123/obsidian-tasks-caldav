@@ -8,7 +8,7 @@ Contract: https://github.com/flowing-abyss/obsidian-abyss-tasks/blob/2.4.0/API.m
 - Read title, dates, priority, tags, recurrence, dependencies and stable authored IDs across pages. Change a task during pagination; no partial sync may proceed.
 - Complete a recurring task; confirm next authored ID and no double completion. Test custom done, cancelled and reopened symbols, ambiguous IDs and provider failure. Validate create/update in real Obsidian with both plugins installed separately.
 - Verify time/duration round trips, including scheduled date plus duration and due date plus duration (RFC 5545 disallows DUE with DURATION). The latter uses an extension property. No date means time cannot be represented as a native DATE-TIME.
-- Run build, lint, Jest unit/full coverage, Radicale/Vikunja/Nextcloud/Baikal and WDIO. No live Abyss plugin or remote test server is currently available. Do not merge before these checks.
+- Run build, lint, Jest unit/full coverage, Radicale/Vikunja/Nextcloud/Baikal and WDIO. Run live acceptance separately from the unit/backend gate.
 
 ## Lifecycle and status acceptance — 2026-12-10
 
@@ -40,3 +40,9 @@ Local verification 2026-12-10: strict standalone TypeScript 5.8.3 compile exit 0
 The provider subscription now spans raw task lines plus the wrapper's associated note and hierarchy assembly. `listConsistent` accepts the result only while the same observation is ready; a changed observation discards the assembly and retries. The wrapper caches only accepted snapshots. The Abyss path rejects missing files, moved or changed lines, and read errors rather than emitting empty notes or incomplete ancestry. The legacy Tasks read policy is unchanged.
 
 Local verification 2026-12-10: prior source/test blobs eb399656ee780290ea231460de1447f531ad3cbd and 59b0a09d78ad05fbd5544a9eabd7abfed8216d2a matched copied source; corrected blobs 70825541c7856e20f82298ee8d1288142255c5db and 8e9027cb8d09856046e3e1a34985ffae81f61f4e. Strict TypeScript 5.8.3 compile with a structural ObsidianTask type fixture passed. The entire twelve-case AbyssTaskSource.test.ts suite ran with Node 22.16.0's native describe/it and node:assert after transpileModule: 12 passed, 0 failed. No live Obsidian/Abyss provider, wrapper Jest test or full project compilation is certified.
+
+## Verified live evidence — 2026-12-11
+
+Production commit `f7e84b90baa43ddf1edba1c0d5cabad12ce24389`; test-only extension `91311c878ce1dbcd615b99958a3241c13bd373a7`. Actual Obsidian Desktop 1.15.1 on Linux, actual Abyss Tasks 2.4.0, isolated Radicale calendar and fixture vault. The focused run `fuetktsxdiwuv2xioafrss9v` passed all three cases: outbound title/notes projection, hierarchy/link and remote child creation, time/duration round trip; cross-note dependency and remote reparenting plus native completion; native recurring completion, distinct occurrence IDs and repeat-sync idempotency. Full Jest gate also passed on the production commit. This supersedes the earlier local-only evidence. Provider failure/race/custom status paths remain covered by unit fixtures, not all reproduced against the live plugin. No production vault/calendar or Tasks.org client UI was used.
+
+Reproduce after building in the synthetic test runner: `FORK_TEST_SOURCE=abyss xvfb-run -a npx --no-install wdio run wdio.fork-acceptance.conf.mts`.
