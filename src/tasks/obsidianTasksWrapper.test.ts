@@ -67,6 +67,37 @@ describe('ObsidianTasksWrapper', () => {
         wrapper = new ObsidianTasksWrapper(mockApp as unknown as App);
     });
 
+    describe('provider selection and status delegation', () => {
+        it('selects the explicitly requested Abyss provider, delegates status, and rejects unavailable sources', async () => {
+            const plugins = mockApp.plugins.plugins as Record<string, unknown>;
+            const previous = {...plugins};
+            try {
+                plugins['abyss-tasks'] = {getApi: jest.fn()};
+                plugins['obsidian-tasks-plugin'] = {getTasks: jest.fn().mockReturnValue([])};
+                const abyss = new ObsidianTasksWrapper(mockApp as unknown as App, 'abyss');
+                expect(abyss.initialize()).toBe(true);
+                expect(abyss.usesAbyss()).toBe(true);
+                expect(abyss.isReady()).toBe(true);
+                const task = createMockTask();
+                const source = {setStatus: jest.fn().mockResolvedValue({task}), defaultStatusSymbol: jest.fn().mockResolvedValue('-')};
+                (abyss as unknown as {abyss: typeof source}).abyss = source;
+                await expect(abyss.applyAbyssStatus(task,'CANCELLED')).resolves.toEqual({task});
+                expect(source.setStatus).toHaveBeenCalledWith(task,'CANCELLED',false);
+                await expect(abyss.getAbyssStatusSymbol('CANCELLED')).resolves.toBe('-');
+                expect(wrapper.initialize()).toBe(true);
+                expect(wrapper.usesAbyss()).toBe(false);
+                await expect(wrapper.applyAbyssStatus(task,'DONE')).rejects.toThrow('not active');
+                await expect(wrapper.getAbyssStatusSymbol('DONE')).resolves.toBeUndefined();
+                delete plugins['abyss-tasks'];
+                expect(abyss.initialize()).toBe(false);
+                expect(abyss.isReady()).toBe(false);
+            } finally {
+                for (const key of Object.keys(plugins)) delete plugins[key];
+                Object.assign(plugins, previous);
+            }
+        });
+    });
+
     describe('Abyss associated vault reads', () => {
         function attachAbyss(tasks: ObsidianTask[]): void {
             const source = {

@@ -40,6 +40,69 @@ function fixture() {
 }
 
 describe('Abyss scan and mutation safety', () => {
+  it('maps all extended fields, a cancelled status and a recurring task', () => {
+    const mapped = mapAbyssTask({...task, markdownTitle: '', status: 'cancelled', statusSymbol: '-', priority: 'F',
+      dates: {created:'2026-01-01',start:'2026-01-02',scheduled:'2026-01-03',due:'2026-01-04',completion:'2026-01-05',cancelled:'2026-01-06'},
+      time: '09:30', durationMinutes: 45, recurrence: 'every week', authoredId: undefined}, '- [-] Review ⛔ a,b');
+    expect(mapped).toMatchObject({description:'Review',isDone:false,priority:'5',createdDate:'2026-01-01',startDate:'2026-01-02',scheduledDate:'2026-01-03',dueDate:'2026-01-04',doneDate:'2026-01-05',cancelledDate:'2026-01-06',timeOfDay:'09:30',durationMinutes:45,id:'',dependsOn:['a','b']});
+    expect(mapped.status.configuration.type).toBe('CANCELLED');
+    expect(mapped.recurrence?.toText()).toBe('every week');
+  });
+
+  it('does not send a mutation when the current status already matches', async () => {
+    const f = fixture();
+    f.client.tasks.resolve = () => Promise.resolve(success({type:'found' as const,task:{...task,status:'in-progress' as const}}));
+    const setStatus = jest.fn().mockRejectedValue(new Error('unexpected write'));
+    f.client.tasks.setStatus = setStatus;
+    const result = await f.source.setStatus(mapAbyssTask(task, '- [ ] Review'), 'TODO');
+    expect(result.task?.isDone).toBe(false);
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
+  it.each(['STALE_CURSOR','INCOMPLETE_READ'])('retries a transient %s scan failure', async code => {
+    const f = fixture();
+    let attempts = 0;
+    f.client.tasks.list = () => Promise.resolve(++attempts === 1 ? {ok:false,error:{code,category:'test'}} : success({...observation,items:[task]}));
+    await expect(f.source.list()).resolves.toHaveLength(1);
+    expect(attempts).toBe(2);
+  });
+
+  it('rejects a non-retryable list failure and disposes the client', async () => {
+    const f = fixture();
+    f.client.tasks.list = () => Promise.resolve({ok:false,error:{code:'DENIED',category:'test'}});
+    await expect(f.source.list()).rejects.toThrow('DENIED');
+    expect(f.cleanup()).toEqual({disposed:1,unsubscribed:1});
+  });
+
+  it('uses the source location for tasks without an authored id', async () => {
+    const f = fixture();
+    const resolve = jest.fn().mockResolvedValue(success({type:'found',task}));
+    f.client.tasks.resolve = resolve;
+    await f.source.setStatus(mapAbyssTask({...task,authoredId:undefined}, '- [ ] Review'), 'TODO');
+    expect(resolve).toHaveBeenCalledWith({source:{path:'Tasks.md',line:2}});
+    const missing = mapAbyssTask({...task,authoredId:undefined}, '- [ ] Review');
+    missing.taskLocation._lineNumber = undefined;
+    await expect(f.source.setStatus(missing,'TODO')).rejects.toThrow('no source line');
+  });
+
+  it('rejects a partially applied status mutation', async () => {
+    const f = fixture();
+    f.client.tasks.toggleCompletion = () => Promise.resolve({ok:true,receipt:{effects:'partial',recovery:'reconcile'}});
+    await expect(f.source.setStatus(mapAbyssTask(task,'- [ ] Review'),'DONE',true)).rejects.toThrow('partial');
+  });
+
+  it('rejects an ambiguous or missing task rather than selecting another task', async () => {
+    const f = fixture();
+    f.client.tasks.resolve = () => Promise.resolve(success({type:'ambiguous' as const}));
+    await expect(f.source.setStatus(mapAbyssTask(task,'- [ ] Review'),'DONE')).rejects.toThrow('ambiguous');
+  });
+
+  it('rejects a recurring next occurrence with the same authored identity', async () => {
+    const f = fixture();
+    f.client.tasks.toggleCompletion = () => Promise.resolve({ok:true,receipt:{effects:'committed',recovery:'none',next:{target:'next',task}}});
+    await expect(f.source.setStatus(mapAbyssTask(task,'- [ ] Review'),'DONE',true)).rejects.toThrow('no distinct authored ID');
+  });
+
   it('reads the configured default checkbox for a newly pulled cancelled task', async () => {
     const f = fixture();
     f.client.tasks.statuses = () => Promise.resolve(success({items: [{symbol: '-', status: 'cancelled' as const, defaultForStatus: true}]}));
