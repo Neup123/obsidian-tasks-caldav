@@ -450,7 +450,7 @@ describe('ObsidianTasksWrapper', () => {
             const file = new MockTFile('test.md');
             const content = '- [ ] Different task';
             mockApp.vault.getAbstractFileByPath.mockReturnValue(file);
-            mockApp.vault.process.mockImplementation(async (_file: unknown, fn: (s: string) => string) => fn(content));
+            mockApp.vault.process.mockImplementation((_file: unknown, fn: (s: string) => string) => Promise.resolve(fn(content)));
             await expect(wrapper.stampTaskId(createMockTask(), '20261210-abcd', 'emoji')).rejects.toThrow('source task changed');
         });
     });

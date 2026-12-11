@@ -70,7 +70,7 @@ export class SyncEngine {
 
 	async initialize(): Promise<boolean> {
 		if (!this.obsidianAdapter.isReady()) {
-			new Notice("Enable the selected task source (Obsidian Tasks or Abyss Tasks) to sync");
+			new Notice("Enable the selected task source before syncing");
 			return false;
 		}
 		this.caldavAdapter.setExtendedFields(this.taskWrapper.usesAbyss?.() ?? false);

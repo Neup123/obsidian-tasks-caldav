@@ -37,8 +37,8 @@ function standardMarkdown(text: string): string {
     .replace(/<((?:https?:\/\/|mailto:)[^>\s]+)>/g, '$1')
     .replace(/^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?)/gm, '')
     .replace(/^[ \t]*(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, '')
-    .replace(/(\*\*\*|___|\*\*|__|~~|\*|_)(?=\S)(.+?)(?<=\S)\1/g, '$2')
-    .replace(/\\([\\`*_{}\[\]()#+.!~>-])/g, '$1');
+    .replace(/(\*\*\*|___|\*\*|__|~~|\*|_)(?=\S)(.*?\S)\1/g, '$2')
+    .replace(/\\([\\`*_{}[\]()#+.!~>-])/g, '$1');
 }
 
 export function cleanTitle(text: string): string {

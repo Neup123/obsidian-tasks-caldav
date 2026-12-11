@@ -11,6 +11,8 @@ import { runMigrations } from './migrationRunner';
  * migrationRunner.test.ts; this file cares only about the settings shape.
  */
 
+const NEW_DEFAULTS = { taskSource: 'auto', notesCleaning: 'markdown', obsidianLinkFormat: 'raw' } as const;
+
 const ALL_MIGRATIONS = [
   '001-mapping-json-to-id-mapping',
   '002-flat-storage-to-per-calendar',
@@ -49,6 +51,7 @@ describe('settings evolution: historical data.json → latest shape', () => {
 
     expect(migrated).toBe(true);
     expect(settings).toEqual({
+      ...NEW_DEFAULTS,
       calendars: [{
         obsidianTag: 'todo',
         caldavCategory: 'todo',
@@ -108,6 +111,7 @@ describe('settings evolution: historical data.json → latest shape', () => {
 
     expect(migrated).toBe(true);
     expect(settings).toEqual({
+      ...NEW_DEFAULTS,
       calendars: [
         {
           obsidianTag: 'work',
@@ -139,7 +143,7 @@ describe('settings evolution: historical data.json → latest shape', () => {
     });
   });
 
-  it('v1.3 already-migrated file passes through unchanged', async () => {
+  it('v1.3 already-migrated file preserves prior values and gains new defaults', async () => {
     const v1_3_dataJson = {
       calendars: [{
         obsidianTag: 'sync',
@@ -163,10 +167,10 @@ describe('settings evolution: historical data.json → latest shape', () => {
     const { settings, migrated } = await loadAndMigrate(v1_3_dataJson);
 
     expect(migrated).toBe(false);
-    expect(settings).toEqual({ ...v1_3_dataJson, newTasksSection: undefined });
+    expect(settings).toEqual({ ...v1_3_dataJson, ...NEW_DEFAULTS, newTasksSection: undefined });
   });
 
-  it('v1.4 URL-pinned file with sync direction passes through unchanged', async () => {
+  it('v1.4 URL-pinned file with sync direction preserves prior values and gains new defaults', async () => {
     const v1_4_dataJson = {
       calendars: [{
         obsidianTag: 'sync',
@@ -193,6 +197,6 @@ describe('settings evolution: historical data.json → latest shape', () => {
     const { settings, migrated } = await loadAndMigrate(v1_4_dataJson);
 
     expect(migrated).toBe(false);
-    expect(settings).toEqual(v1_4_dataJson);
+    expect(settings).toEqual({ ...v1_4_dataJson, ...NEW_DEFAULTS });
   });
 });
