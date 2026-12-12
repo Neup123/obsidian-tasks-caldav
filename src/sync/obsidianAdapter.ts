@@ -268,7 +268,12 @@ export class ObsidianAdapter {
 							const outcome = await this.wrapper.applyAbyssStatus(existingTask, 'DONE', true);
 							// A completed VTODO is the old occurrence; retain its identity.
 							// A date-bumped open VTODO is the next occurrence, so remap only that case.
-							if (outcome.nextId && change.task.status !== 'DONE') completionRemappings.push({oldTaskId: change.task.uid, newTaskId: outcome.nextId});
+							let nextId=outcome.nextId;
+							if(outcome.nextTask){
+								nextId=this.reserveTaskId();
+								await this.wrapper.stampTaskId(outcome.nextTask,nextId,format);
+							}
+							if (nextId && change.task.status !== 'DONE') completionRemappings.push({oldTaskId: change.task.uid, newTaskId: nextId});
 							break;
 						}
 						const toggleFn = this.wrapper.getToggleCommand();

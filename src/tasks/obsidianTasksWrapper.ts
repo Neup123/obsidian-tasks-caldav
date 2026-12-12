@@ -113,7 +113,7 @@ export class ObsidianTasksWrapper {
 
     usesAbyss(): boolean { return this.abyss !== null; }
 
-    async applyAbyssStatus(task: ObsidianTask, status: TaskStatus, completion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string; originalState?: 'retained'|'removed'}> {
+    async applyAbyssStatus(task: ObsidianTask, status: TaskStatus, completion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string; nextTask?: ObsidianTask; originalState?: 'retained'|'removed'}> {
         if (!this.abyss) throw new Error('Abyss source is not active');
         return preferred === undefined ? this.abyss.setStatus(task, status, completion) : this.abyss.setStatus(task, status, completion, preferred);
     }

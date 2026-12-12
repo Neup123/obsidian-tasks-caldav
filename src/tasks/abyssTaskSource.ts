@@ -40,7 +40,7 @@ export interface AbyssClient {
   ready(): Promise<Result<Observation>>;
   subscribe(listener: (event: Event) => void): Result<() => void>;
   dispose(): void;
-  projects?: {resolve(query:{path:string}): Promise<Result<({type:'found';project:AbyssProject}|{type:'not-found'}) & {observation:Observation}>>};
+  projects?: {list?(query:{limit:number;cursor?:string}):Promise<Result<Observation & {items:readonly {path:string}[];nextCursor?:string}>>;resolve(query:{path:string}): Promise<Result<({type:'found';project:AbyssProject}|{type:'not-found'}) & {observation:Observation}>>};
   tasks: {
     tree?(query:{target:string;expectedRevision:string;limit:number;cursor?:string}): Promise<Result<Observation & {tree:{target:string;revision:string;description?:string;comments:readonly (AbyssComment & {target:string})[];timeEntries:readonly (AbyssSession & {target:string})[];commentCount:number;timeEntryCount:number};nextCursor?:string}>>;
     list(query: {limit: number; cursor?: string}): Promise<Result<Observation & {items: readonly AbyssTask[]; nextCursor?: string}>>;
@@ -134,6 +134,24 @@ export class AbyssTaskSource {
           if (stale || !basis || latest?.lifecycle !== 'ready' || !sameObservation(basis, latest)) continue;
           const tasks: ObsidianTask[] = [];
           const projects = new Map<string,{id:string;data:unknown}|null>();
+          // Resolve only actual project paths: the native project index may report INCOMPLETE_READ for ordinary notes.
+          let projectPaths: Set<string>|undefined;
+          if(client.projects?.list){
+            projectPaths=new Set();
+            let projectCursor:string|undefined;
+            const seenProjectCursors=new Set<string>();
+            do {
+              const result=await client.projects.list({limit:Math.min(100,client.info.limits.maxPageSize),...(projectCursor?{cursor:projectCursor}:{})});
+              if(!result.ok && ['INCOMPLETE_READ','STALE_CURSOR'].includes(result.error.code)){stale=true;break;}
+              const page=unwrap(result);
+              if(!sameObservation(basis,page)){stale=true;break;}
+              for(const item of page.items)projectPaths.add(item.path);
+              projectCursor=page.nextCursor;
+              if(projectCursor&&seenProjectCursors.has(projectCursor))throw new Error('Abyss project list repeated cursor');
+              if(projectCursor)seenProjectCursors.add(projectCursor);
+            }while(projectCursor);
+            if(stale){await new Promise(resolve=>setTimeout(resolve,150));continue;}
+          }
           for (const snapshot of snapshots) {
             const task = mapAbyssTask(snapshot, await this.readLine(snapshot.source.path, snapshot.source.line));
             if (client.tasks.tree) {
@@ -159,8 +177,10 @@ export class AbyssTaskSource {
               if(stale)break;
               if(comments.size!==commentCount || sessions.size!==timeEntryCount) throw new Error('Abyss tree incomplete; refusing partial metadata');
               const path=snapshot.source.path;
-              if(client.projects && !projects.has(path)) {
-                const result=unwrap(await client.projects.resolve({path}));
+              if(client.projects && !projects.has(path) && (!projectPaths||projectPaths.has(path))) {
+                const response=await client.projects.resolve({path});
+                if(!response.ok&&['INCOMPLETE_READ','STALE_CURSOR'].includes(response.error.code)){stale=true;break;}
+                const result=unwrap(response);
                 if(!sameObservation(basis,result.observation)){stale=true;break;}
                 if(result.type==='found') {
                   const p=result.project;
@@ -177,7 +197,7 @@ export class AbyssTaskSource {
             }
             tasks.push(task);
           }
-          if(stale)continue;
+          if(stale){await new Promise(resolve=>setTimeout(resolve,150));continue;}
           if (latest?.lifecycle !== 'ready' || !sameObservation(basis, latest)) continue;
           const assembled = await assemble(tasks);
           if (latest?.lifecycle === 'ready' && sameObservation(basis, latest)) return assembled;
@@ -228,7 +248,7 @@ export class AbyssTaskSource {
     });
   }
 
-  async setStatus(task: ObsidianTask, desired: TaskStatus, recurringCompletion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string; originalState?: 'retained'|'removed'}> {
+  async setStatus(task: ObsidianTask, desired: TaskStatus, recurringCompletion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string; nextTask?: ObsidianTask; originalState?: 'retained'|'removed'}> {
     return this.withClient(async client => {
       const resolved = unwrap(await client.tasks.resolve(this.selector(task)));
       if (resolved.type !== 'found') throw new Error('Abyss task resolution: ' + resolved.type);
@@ -262,10 +282,10 @@ export class AbyssTaskSource {
       if (originalState === 'unproven') throw new Error('Abyss completion original identity unproven; reconcile before retry');
       if (result.receipt.next) {
         const next = result.receipt.next.task ?? unwrap(await client.tasks.get(result.receipt.next.target));
-        if (!next.authoredId || next.authoredId === task.id) {
+        if (next.target===current.target || (next.authoredId && next.authoredId === task.id)) {
           throw new Error('Abyss recurring completion committed but next occurrence has no distinct authored ID; reconcile before retry');
         }
-        return {nextId: next.authoredId, ...(originalState ? {originalState} : {})};
+        return {...(next.authoredId ? {nextId:next.authoredId} : {nextTask:mapAbyssTask(next,await this.readLine(next.source.path,next.source.line))}), ...(originalState ? {originalState} : {})};
       }
       if (recurringCompletion) {
         if (originalState === 'removed') return {originalState};
