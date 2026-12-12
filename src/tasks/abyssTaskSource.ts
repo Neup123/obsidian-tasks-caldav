@@ -25,12 +25,14 @@ export interface AbyssTask {
   durationMinutes?: number;
   tags: readonly string[];
   recurrence?: string;
+  onCompletion?: 'keep'|'delete';
+  onCompletionExplicit?: boolean;
   authoredId?: string;
   source: {path: string; line: number};
 }
 type Selector = {authoredId: string} | {source: {path: string; line: number}};
 type Mutation = {target: string; expectedRevision: string; requestId: string; expiresAt: number};
-type Receipt = {effects: 'unchanged'|'committed'|'partial'|'unknown'; recovery: Recovery; next?: {target: string; task?: AbyssTask}};
+type Receipt = {original?: {state: 'retained'|'removed'|'unproven'}; effects: 'unchanged'|'committed'|'partial'|'unknown'; recovery: Recovery; next?: {target: string; task?: AbyssTask}};
 type MutationResult = {ok: true; receipt: Receipt} | {ok: false; error: {code: string}; effects: string; recovery: Recovery};
 export interface AbyssClient {
   info: {apiVersion: number; limits: {maxPageSize: number; maxRequestWindowMs: number}};
@@ -79,7 +81,7 @@ export function mapAbyssTask(task: AbyssTask, line: string): ObsidianTask {
     recurrence: task.recurrence ? {toText: () => task.recurrence ?? ''} : null,
     id: task.authoredId ?? '',
     dependsOn: dependencyIds(line),
-    abyssSource: true, timeOfDay: validTime(task.time), durationMinutes: validDuration(task.durationMinutes),
+    abyssSource: true, completionPolicy: task.onCompletion ?? null, completionPolicyExplicit: task.onCompletionExplicit ?? false, timeOfDay: validTime(task.time), durationMinutes: validDuration(task.durationMinutes),
   };
 }
 export class AbyssTaskSource {
@@ -156,7 +158,7 @@ export class AbyssTaskSource {
     return {source: {path: task.taskLocation.path, line: task.taskLocation._lineNumber}};
   }
 
-  async setStatus(task: ObsidianTask, desired: TaskStatus, recurringCompletion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string}> {
+  async setStatus(task: ObsidianTask, desired: TaskStatus, recurringCompletion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string; originalState?: 'retained'|'removed'}> {
     return this.withClient(async client => {
       const resolved = unwrap(await client.tasks.resolve(this.selector(task)));
       if (resolved.type !== 'found') throw new Error('Abyss task resolution: ' + resolved.type);
@@ -186,14 +188,24 @@ export class AbyssTaskSource {
       if (recovery === 'reconcile' || recovery === 'retry-same-request' || (recurringCompletion && recovery !== 'none')) {
         throw new Error('Abyss status mutation requires reconciliation: ' + recovery);
       }
+      const originalState = result.receipt.original?.state;
+      if (originalState === 'unproven') throw new Error('Abyss completion original identity unproven; reconcile before retry');
       if (result.receipt.next) {
         const next = result.receipt.next.task ?? unwrap(await client.tasks.get(result.receipt.next.target));
         if (!next.authoredId || next.authoredId === task.id) {
           throw new Error('Abyss recurring completion committed but next occurrence has no distinct authored ID; reconcile before retry');
         }
-        return {nextId: next.authoredId};
+        return {nextId: next.authoredId, ...(originalState ? {originalState} : {})};
       }
-      if (recurringCompletion) return {};
+      if (recurringCompletion) {
+        if (originalState === 'removed') return {originalState};
+        if (originalState === 'retained') {
+          const retained = unwrap(await client.tasks.resolve(this.selector(task)));
+          if (retained.type !== 'found' || !matchesStatus(retained.task.status,targetStatus)) throw new Error('Abyss completion retained task cannot be read back');
+          return {originalState,task:mapAbyssTask(retained.task,await this.readLine(retained.task.source.path,retained.task.source.line))};
+        }
+        return {};
+      }
       const after = unwrap(await client.tasks.resolve(this.selector(task)));
       if (after.type !== 'found' || !matchesStatus(after.task.status, targetStatus)) {
         throw new Error('Abyss status committed but requested status cannot be read back');

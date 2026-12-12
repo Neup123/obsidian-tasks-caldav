@@ -149,6 +149,9 @@ export class VTODOMapper {
     this.applyCompletion(vtodo, task.status === 'DONE' ? task.completedDate : null);
     vtodo.updatePropertyWithValue('priority', this.mapPriorityToVTODO(task.priority));
     this.applyRecurrence(vtodo, task.recurrenceRule);
+    if (task.recurrenceWhenDone !== undefined) this.setOrRemove(vtodo,'x-obsidian-recurrence-when-done',task.recurrenceRule && task.recurrenceWhenDone ? 'TRUE' : '');
+    if (task.completionPolicy !== undefined) this.setOrRemove(vtodo,'x-obsidian-on-completion',task.completionPolicy ?? '');
+    if (task.completionPolicyExplicit !== undefined) this.setOrRemove(vtodo,'x-obsidian-on-completion-explicit',task.completionPolicyExplicit ? 'TRUE' : '');
     this.applyCategories(vtodo, task.tags);
     this.applyParent(vtodo, task.parentUid);
     this.applyDependencies(vtodo, task.dependencyUids, task.managedDependencyIds);
@@ -319,7 +322,7 @@ export class VTODOMapper {
       recurrenceRule: this.extractRecurrence(component),
       tags: this.dedupeTags([...this.extractCategories(component), ...extractInlineTags(summary)]),
       body: this.stripObsidianLinks(this.stringValue(component, 'description')),
-      ...(this.extendedFields ? { ...this.readExtendedFields(component), dependencyUids: this.extractDependencies(component), caldavDependencyIds: this.extractDependencies(component), abyssStatusSymbol: decodeAbyssSymbol(this.stringValue(component, 'x-obsidian-status-symbol')), abyssStartDate: this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.extractDate(component, 'dtstart') : null, createdDate: this.localDateFromInstant(this.extractDateTime(component, 'created')), cancelledDate: this.readDateExtension(component, 'x-obsidian-cancelled-date') } : {}),
+      ...(this.extendedFields ? { ...this.readExtendedFields(component), recurrenceWhenDone: this.stringValue(component,'x-obsidian-recurrence-when-done') === 'TRUE', completionPolicy: this.readCompletionPolicy(component), completionPolicyExplicit: this.stringValue(component,'x-obsidian-on-completion-explicit') === 'TRUE', dependencyUids: this.extractDependencies(component), caldavDependencyIds: this.extractDependencies(component), abyssStatusSymbol: decodeAbyssSymbol(this.stringValue(component, 'x-obsidian-status-symbol')), abyssStartDate: this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.extractDate(component, 'dtstart') : null, createdDate: this.localDateFromInstant(this.extractDateTime(component, 'created')), cancelledDate: this.readDateExtension(component, 'x-obsidian-cancelled-date') } : {}),
       ...(parentUid ? { parentUid } : {}),
     };
   }
@@ -374,6 +377,11 @@ export class VTODOMapper {
     else if (!managed && legacy instanceof ICAL.Duration) minutes = legacy.toSeconds() / 60;
     const clock = this.stringValue(component, 'x-obsidian-time') || (date instanceof ICAL.Time && !date.isDate ? this.pad(date.hour, 2) + ':' + this.pad(date.minute, 2) : '');
     return {timeOfDay: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock) ? clock : null, durationMinutes: Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null};
+  }
+
+  private readCompletionPolicy(component: ICAL.Component): 'keep'|'delete'|null {
+    const value = this.stringValue(component,'x-obsidian-on-completion');
+    return value === 'keep' || value === 'delete' ? value : null;
   }
 
   private readDateExtension(component: ICAL.Component, name: string): string | null {

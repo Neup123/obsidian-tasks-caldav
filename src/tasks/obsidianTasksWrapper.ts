@@ -46,6 +46,8 @@ export interface ObsidianTask {
     abyssSource?: boolean;
     timeOfDay?: string | null;
     durationMinutes?: number | null;
+    completionPolicy?: 'keep' | 'delete' | null;
+    completionPolicyExplicit?: boolean;
     description: string;
     status: {
         configuration: {
@@ -108,7 +110,7 @@ export class ObsidianTasksWrapper {
 
     usesAbyss(): boolean { return this.abyss !== null; }
 
-    async applyAbyssStatus(task: ObsidianTask, status: TaskStatus, completion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string}> {
+    async applyAbyssStatus(task: ObsidianTask, status: TaskStatus, completion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string; originalState?: 'retained'|'removed'}> {
         if (!this.abyss) throw new Error('Abyss source is not active');
         return this.abyss.setStatus(task, status, completion, preferred);
     }

@@ -160,6 +160,7 @@ export class CalDAVAdapter {
           const completedTask: CommonTask = {
             ...task,
             recurrenceRule: '',
+            ...(task.recurrenceWhenDone !== undefined ? {recurrenceWhenDone:false} : {}),
           };
           const newData = this.fromCommonTask(completedTask, caldavUID, existing.data);
           await this.client.updateVTODO(existing, newData);

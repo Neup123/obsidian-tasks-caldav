@@ -36,7 +36,7 @@ export class ObsidianMapper {
       tags: this.cleanTags(task.tags || []),
       recurrenceRule: task.recurrence ? this.extractRecurrenceRule(task.recurrence) : '',
       body,
-      ...(task.abyssSource ? { abyssStartDate: this.formatDate(task.startDate), createdDate: this.formatDate(task.createdDate), cancelledDate: this.formatDate(task.cancelledDate), timeOfDay: task.timeOfDay ?? null, durationMinutes: task.durationMinutes ?? null, statusSymbol: task.status.configuration.symbol, abyssStatusSymbol: task.status.configuration.symbol } : {}),
+      ...(task.abyssSource ? { abyssStartDate: this.formatDate(task.startDate), createdDate: this.formatDate(task.createdDate), cancelledDate: this.formatDate(task.cancelledDate), timeOfDay: task.timeOfDay ?? null, durationMinutes: task.durationMinutes ?? null, statusSymbol: task.status.configuration.symbol, abyssStatusSymbol: task.status.configuration.symbol, recurrenceWhenDone: /\s+when\s+done\s*$/i.test(task.recurrence?.toText() ?? ''), completionPolicy: task.completionPolicy ?? null, completionPolicyExplicit: task.completionPolicyExplicit ?? false } : {}),
       ...(task.dependsOn?.length ? { dependsOn: [...task.dependsOn] } : {}),
     };
   }
@@ -87,10 +87,11 @@ export class ObsidianMapper {
     if (task.recurrenceRule) {
       const text = this.rruleToText(task.recurrenceRule);
       if (text) {
-        line += ` 🔁 ${text}`;
+        line += ` 🔁 ${text}${task.recurrenceWhenDone ? ' when done' : ''}`;
       }
     }
 
+    if (task.completionPolicyExplicit && task.completionPolicy) line += ` 🏁 ${task.completionPolicy}`;
     if (task.timeOfDay) line += ` ⏰ ${task.timeOfDay}`;
     if (task.durationMinutes) line += ` ⏱️ ${durationMarkdown(task.durationMinutes)}`;
     if (task.dependsOn?.length) line += ` ⛔ ${task.dependsOn.join(',')}`;

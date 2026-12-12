@@ -31,6 +31,10 @@ export interface CommonTask {
   priority: TaskPriority;
   tags: string[];               // without # prefix
   recurrenceRule: string;       // RRULE string or ''
+  /** Abyss recurrence relative to completion and native completion policy. */
+  recurrenceWhenDone?: boolean;
+  completionPolicy?: 'keep' | 'delete' | null;
+  completionPolicyExplicit?: boolean;
   body: string;                 // multi-line body text, '' = no body
   // Outbound-only: set by ObsidianAdapter when includeObsidianLink is enabled.
   // Never populated on inbound, and must not participate in diff equality.

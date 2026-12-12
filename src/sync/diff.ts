@@ -22,6 +22,9 @@ export function tasksEqual(a: CommonTask, b: CommonTask): boolean {
     (a.durationMinutes ?? null) === (b.durationMinutes ?? null) &&
     a.priority === b.priority &&
     a.recurrenceRule === b.recurrenceRule &&
+    (a.recurrenceWhenDone ?? false) === (b.recurrenceWhenDone ?? false) &&
+    (a.completionPolicy ?? 'keep') === (b.completionPolicy ?? 'keep') &&
+    (a.completionPolicyExplicit ?? false) === (b.completionPolicyExplicit ?? false) &&
     a.body === b.body &&
     (a.parentUid ?? null) === (b.parentUid ?? null) &&
     dependencySetsEqual(a.dependencyUids,b.dependencyUids) &&

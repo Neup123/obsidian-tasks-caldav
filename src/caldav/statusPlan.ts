@@ -22,7 +22,7 @@ export function planStatusWrite(current: string, desired: TaskStatus, isUpdate: 
 
 /** A single authored checkbox character, never a line break or closing bracket. */
 export function validAbyssSymbol(value: unknown): value is string {
-  return typeof value === 'string' && value.length === 1 && !/[\x00-\x1f\x7f\[\]\\]/.test(value);
+  return typeof value === 'string' && value.length === 1 && value.charCodeAt(0) >= 32 && value.charCodeAt(0) !== 127 && value !== '[' && value !== ']' && value !== '\\';
 }
 export function encodeAbyssSymbol(value: string | null): string {
   return validAbyssSymbol(value) ? encodeURIComponent(value) : '';
