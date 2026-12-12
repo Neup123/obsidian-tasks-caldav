@@ -81,10 +81,10 @@ describe('Fork acceptance with '+(abyss?'Abyss 2.4.0':'Tasks'), function () {
     expect(child.todo.getFirstProperty('related-to')?.getParameter('reltype')).toBe('PARENT');
     if (abyss) {
       expect(parent.todo.getFirstPropertyValue('x-obsidian-time')).toBe('08:15');
-      expect(parent.todo.getFirstPropertyValue('x-obsidian-duration')).toBe('90');
+      expect(String(parent.todo.getFirstPropertyValue('estimated-duration'))).toBe('PT1H30M');
       expect(Number(parent.todo.getFirstPropertyValue('priority'))).toBe(3);
       parent.todo.updatePropertyWithValue('x-obsidian-time','09:45');
-      parent.todo.updatePropertyWithValue('x-obsidian-duration','60');
+      parent.todo.updatePropertyWithValue('estimated-duration','PT1H');
     }
     parent.todo.updatePropertyWithValue('due',ICAL.Time.fromDateString('2027-01-03'));
     // Once a due date exists, its clock carries the time.

@@ -118,12 +118,16 @@ export class VTODOMapper {
     this.applyDate(vtodo, 'dtstart', task.scheduledDate, managedTime ? task.timeOfDay : undefined);
     if (managedTime) this.setOrRemove(vtodo, 'x-obsidian-time', !task.scheduledDate && !task.dueDate ? task.timeOfDay ?? '' : '');
     if (task.durationMinutes !== undefined) {
-      vtodo.removeAllProperties('duration');
+      // RFC 10051: effort is not a deadline window. Keep a foreign DURATION
+      // unless the new DUE/DTSTART combination makes it invalid.
+      vtodo.removeAllProperties('estimated-duration');
       vtodo.removeAllProperties('x-obsidian-duration');
+      if (task.dueDate || !task.scheduledDate) vtodo.removeAllProperties('duration');
+      vtodo.updatePropertyWithValue('x-obsidian-estimate-managed', '1');
       if (task.durationMinutes && task.durationMinutes > 0) {
-        // RFC 5545 VTODO permits DUE or DURATION, not both; DURATION requires DTSTART.
-        if (task.scheduledDate && !task.dueDate) vtodo.updatePropertyWithValue('duration', ICAL.Duration.fromSeconds(task.durationMinutes * 60));
-        else vtodo.updatePropertyWithValue('x-obsidian-duration', String(task.durationMinutes));
+        // ical.js versions predating RFC 10051 treat this property as unknown.
+        // Its canonical wire value is a duration, not a quoted/text-escaped field.
+        vtodo.updatePropertyWithValue('estimated-duration', ICAL.Duration.fromSeconds(task.durationMinutes * 60).toString());
       }
     }
     this.applyCompletion(vtodo, task.status === 'DONE' ? task.completedDate : null);
@@ -313,8 +317,19 @@ export class VTODOMapper {
 
   private readExtendedFields(component: ICAL.Component): {timeOfDay: string | null; durationMinutes: number | null} {
     const date = component.getFirstPropertyValue('dtstart') ?? component.getFirstPropertyValue('due');
-    const duration = component.getFirstPropertyValue('duration');
-    const minutes = duration instanceof ICAL.Duration ? duration.toSeconds() / 60 : Number(this.stringValue(component, 'x-obsidian-duration'));
+    const estimate = component.getFirstPropertyValue('estimated-duration');
+    const legacy = component.getFirstPropertyValue('duration');
+    const legacyExtension = this.stringValue(component, 'x-obsidian-duration');
+    const managed = this.stringValue(component, 'x-obsidian-estimate-managed') === '1';
+    let minutes = 0;
+    if (estimate !== null) {
+      // Accept both typed duration values and raw strings from older ical.js.
+      try {
+        const value = estimate instanceof ICAL.Duration ? estimate : ICAL.Duration.fromString(String(estimate));
+        minutes = value.toSeconds() / 60;
+      } catch { /* malformed estimate is not a deadline */ }
+    } else if (!managed && legacyExtension) minutes = Number(legacyExtension);
+    else if (!managed && legacy instanceof ICAL.Duration) minutes = legacy.toSeconds() / 60;
     const clock = date instanceof ICAL.Time && !date.isDate ? this.pad(date.hour, 2) + ':' + this.pad(date.minute, 2) : this.stringValue(component, 'x-obsidian-time');
     return {timeOfDay: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock) ? clock : null, durationMinutes: Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null};
   }
