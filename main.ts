@@ -397,7 +397,7 @@ class CalDAVSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl)
-			.setName('Include Abyss project details')
+			.setName('Include project details')
 			.setDesc('Also export project status, tags and custom fields to synced calendars; off by default because project data may be private.')
 			.addToggle(toggle => toggle.setValue(this.plugin.settings.includeAbyssProjectFields === true).onChange(async value => {
 				this.plugin.settings.includeAbyssProjectFields = value;
