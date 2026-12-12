@@ -2,7 +2,7 @@ import { browser, expect } from '@wdio/globals';
 import { DOMParser } from '@xmldom/xmldom';
 import ICAL from 'ical.js';
 import { createIsolatedCalendar } from '../../helpers/radicaleSetup';
-import { useCalendarUrl, waitForTaskInCache, syncNow } from '../helpers/pluginConfig';
+import { useCalendarUrl, waitForTaskInCache } from '../helpers/pluginConfig';
 import { fetchVtodos } from '../helpers/calendarQuery';
 import { putVtodo, buildVtodoIcs } from '../helpers/serverVtodo';
 import { setFileContent } from '../helpers/vaultEdit';
@@ -18,6 +18,10 @@ async function serverTasks(calendar: string) {
     const root = new ICAL.Component(ICAL.parse(nodes.item(index)?.textContent ?? '') as unknown[]);
     return {root, todo: root.getFirstSubcomponent('vtodo')!};
   });
+}
+async function syncNow() {
+  const results=await browser.executeObsidian(async ({app})=>(app as any).plugins.plugins['tasks-caldav-sync'].syncAllEngines(false));
+  if(!results || results.some((x:any)=>!x.success))throw new Error('Sync result: '+JSON.stringify(results?.map((x:any)=>x.message)));
 }
 async function vaultText() {
   return browser.executeObsidian(async ({app}) => app.vault.read(app.vault.getAbstractFileByPath('Tasks.md') as any));
