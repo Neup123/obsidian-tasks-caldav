@@ -222,3 +222,24 @@ describe('Abyss scan and mutation safety', () => {
     expect(f.cleanup().disposed).toBe(1);
   });
 });
+
+describe('native Abyss rich projections',()=>{
+  it('reads every direct page and excludes opaque handles from wire metadata',async()=>{
+    const f=fixture();
+    f.client.tasks.tree=jest.fn().mockImplementation(({cursor})=>Promise.resolve(success({...observation,tree:{
+      target:task.target,revision:task.revision,description:'Description',
+      comments:cursor?[{target:'opaque2',text:'Second'}]:[{target:'opaque1',text:'First',timestamp:{precision:'day',value:'2026-12-12'}}],
+      timeEntries:cursor?[{target:'opaque3',state:'closed',startMs:1,endMs:60001}]:[],commentCount:2,timeEntryCount:1
+    },...(!cursor?{nextCursor:'page2'}:{})})));
+    const [result]=await f.source.list();
+    expect(result.abyssDescription).toBe('Description');
+    expect(result.abyssProjection?.filter(p=>p.name==='comment')).toHaveLength(2);
+    expect(result.abyssProjection?.find(p=>p.name==='x-obsidian-tracked-ms')?.value).toBe('60000');
+    expect(JSON.stringify(result.abyssProjection)).not.toContain('opaque');
+  });
+  it('rejects an incomplete rich page instead of clearing remote data',async()=>{
+    const f=fixture();
+    f.client.tasks.tree=()=>Promise.resolve(success({...observation,tree:{target:task.target,revision:task.revision,comments:[],timeEntries:[],commentCount:1,timeEntryCount:0}}));
+    await expect(f.source.list()).rejects.toThrow('tree incomplete');
+  });
+});
