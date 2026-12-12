@@ -232,7 +232,7 @@ export class ObsidianAdapter {
 						if (plan.move === 'detach') await this.wrapper.reparentTaskInVault(writeTarget, null);
 						if (plan.move === 'nest' && parent) await this.wrapper.reparentTaskInVault(writeTarget, parent);
 						const markdown = this.mapper.toMarkdown(
-							{ ...change.task, ...preserveAuthoredText(change.task, this.authoredText.get(change.task.uid), this.settings.notesCleaning), startDate: localStart, dependsOn, ...(writeTarget.abyssSource ? {statusSymbol: writeTarget.status.configuration.symbol} : {}) },
+							{ ...change.task, ...preserveAuthoredText(change.task, this.authoredText.get(change.task.uid), this.settings.notesCleaning), startDate: change.task.abyssStartDate === undefined ? localStart : change.task.abyssStartDate, dependsOn, ...(writeTarget.abyssSource ? {statusSymbol: writeTarget.status.configuration.symbol} : {}) },
 							this.settings.syncTag,
 							format,
 							globalFilter,

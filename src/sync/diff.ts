@@ -13,6 +13,9 @@ export function tasksEqual(a: CommonTask, b: CommonTask): boolean {
     a.dueDate === b.dueDate &&
     a.scheduledDate === b.scheduledDate &&
     a.completedDate === b.completedDate &&
+    (a.abyssStartDate ?? null) === (b.abyssStartDate ?? null) &&
+    (a.createdDate ?? null) === (b.createdDate ?? null) &&
+    (a.cancelledDate ?? null) === (b.cancelledDate ?? null) &&
     (a.timeOfDay ?? null) === (b.timeOfDay ?? null) &&
     (a.durationMinutes ?? null) === (b.durationMinutes ?? null) &&
     a.priority === b.priority &&

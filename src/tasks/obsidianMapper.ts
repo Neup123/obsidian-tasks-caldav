@@ -36,7 +36,7 @@ export class ObsidianMapper {
       tags: this.cleanTags(task.tags || []),
       recurrenceRule: task.recurrence ? this.extractRecurrenceRule(task.recurrence) : '',
       body,
-      ...(task.abyssSource ? { timeOfDay: task.timeOfDay ?? null, durationMinutes: task.durationMinutes ?? null, statusSymbol: task.status.configuration.symbol } : {}),
+      ...(task.abyssSource ? { abyssStartDate: this.formatDate(task.startDate), createdDate: this.formatDate(task.createdDate), cancelledDate: this.formatDate(task.cancelledDate), timeOfDay: task.timeOfDay ?? null, durationMinutes: task.durationMinutes ?? null, statusSymbol: task.status.configuration.symbol } : {}),
       ...(task.dependsOn?.length ? { dependsOn: [...task.dependsOn] } : {}),
     };
   }
@@ -70,9 +70,10 @@ export class ObsidianMapper {
 
     line += priorityMarkdown(task.priority, 'emoji');
 
-    if (task.startDate) {
-      line += ` 🛫 ${task.startDate}`;
-    }
+    const start = task.abyssStartDate === undefined ? task.startDate : task.abyssStartDate;
+    if (task.createdDate) line += ` ➕ ${task.createdDate}`;
+    if (start) line += ` 🛫 ${start}`;
+    if (task.cancelledDate) line += ` ❌ ${task.cancelledDate}`;
     if (task.scheduledDate) {
       line += ` ⏳ ${task.scheduledDate}`;
     }

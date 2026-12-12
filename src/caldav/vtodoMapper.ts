@@ -114,15 +114,30 @@ export class VTODOMapper {
     // scheduled date (⏳) that CalDAV clients plan by. The start date (🛫) has
     // no CalDAV counterpart and never syncs.
     const managedTime = task.timeOfDay !== undefined;
-    this.applyDate(vtodo, 'due', task.dueDate, managedTime && !task.scheduledDate ? task.timeOfDay : undefined);
-    this.applyDate(vtodo, 'dtstart', task.scheduledDate, managedTime ? task.timeOfDay : undefined);
-    if (managedTime) this.setOrRemove(vtodo, 'x-obsidian-time', !task.scheduledDate && !task.dueDate ? task.timeOfDay ?? '' : '');
+    const managesStart = task.abyssStartDate !== undefined;
+    const explicitStart = task.abyssStartDate ?? null;
+    const dtstart = explicitStart ?? task.scheduledDate;
+    // Keep an explicit earliest start distinct from a planned work date.
+    // The marker disambiguates legacy records (DTSTART meant scheduled).
+    if (managesStart) {
+      this.setOrRemove(vtodo, 'x-obsidian-dtstart-role', explicitStart ? 'START' : '');
+      this.setOrRemove(vtodo, 'x-obsidian-scheduled-date', explicitStart ? task.scheduledDate ?? '' : '');
+    }
+    const splitClock = !!(explicitStart && task.scheduledDate && explicitStart !== task.scheduledDate)
+      || !!(dtstart && task.dueDate);
+    const nativeClock = managedTime && !splitClock ? task.timeOfDay : managedTime ? null : undefined;
+    const clockOnDue = !dtstart && !!task.dueDate;
+    this.applyDate(vtodo, 'due', task.dueDate, clockOnDue ? nativeClock : managedTime && splitClock ? null : undefined);
+    this.applyDate(vtodo, 'dtstart', dtstart, clockOnDue ? undefined : nativeClock);
+    if (managedTime) this.setOrRemove(vtodo, 'x-obsidian-time', splitClock || (!dtstart && !task.dueDate) ? task.timeOfDay ?? '' : '');
+    if (task.createdDate !== undefined) this.applyCreatedDate(vtodo, task.createdDate);
+    if (task.cancelledDate !== undefined) this.setOrRemove(vtodo, 'x-obsidian-cancelled-date', task.cancelledDate ?? '');
     if (task.durationMinutes !== undefined) {
       // RFC 10051: effort is not a deadline window. Keep a foreign DURATION
       // unless the new DUE/DTSTART combination makes it invalid.
       vtodo.removeAllProperties('estimated-duration');
       vtodo.removeAllProperties('x-obsidian-duration');
-      if (task.dueDate || !task.scheduledDate) vtodo.removeAllProperties('duration');
+      if (task.dueDate || !dtstart) vtodo.removeAllProperties('duration');
       vtodo.updatePropertyWithValue('x-obsidian-estimate-managed', '1');
       if (task.durationMinutes && task.durationMinutes > 0) {
         // ical.js versions predating RFC 10051 treat this property as unknown.
@@ -270,14 +285,14 @@ export class VTODOMapper {
       title: stripInlineTags(summary) || 'Untitled Task',
       status: statusFromVTODO(this.stringValue(component, 'status') || 'NEEDS-ACTION'),
       dueDate: this.extractDate(component, 'due'),
-      scheduledDate: this.extractDate(component, 'dtstart'),
+      scheduledDate: this.extendedFields && this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.readDateExtension(component, 'x-obsidian-scheduled-date') : this.extractDate(component, 'dtstart'),
       startDate: null,
       completedDate: this.extractDateTime(component, 'completed'),
       priority: this.mapPriorityFromVTODO(this.stringValue(component, 'priority') || '0') as CommonTask['priority'],
       recurrenceRule: this.extractRecurrence(component),
       tags: this.dedupeTags([...this.extractCategories(component), ...extractInlineTags(summary)]),
       body: this.stripObsidianLinks(this.stringValue(component, 'description')),
-      ...(this.extendedFields ? this.readExtendedFields(component) : {}),
+      ...(this.extendedFields ? { ...this.readExtendedFields(component), abyssStartDate: this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.extractDate(component, 'dtstart') : null, createdDate: this.localDateFromInstant(this.extractDateTime(component, 'created')), cancelledDate: this.readDateExtension(component, 'x-obsidian-cancelled-date') } : {}),
       ...(parentUid ? { parentUid } : {}),
     };
   }
@@ -330,8 +345,26 @@ export class VTODOMapper {
       } catch { /* malformed estimate is not a deadline */ }
     } else if (!managed && legacyExtension) minutes = Number(legacyExtension);
     else if (!managed && legacy instanceof ICAL.Duration) minutes = legacy.toSeconds() / 60;
-    const clock = date instanceof ICAL.Time && !date.isDate ? this.pad(date.hour, 2) + ':' + this.pad(date.minute, 2) : this.stringValue(component, 'x-obsidian-time');
+    const clock = this.stringValue(component, 'x-obsidian-time') || (date instanceof ICAL.Time && !date.isDate ? this.pad(date.hour, 2) + ':' + this.pad(date.minute, 2) : '');
     return {timeOfDay: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock) ? clock : null, durationMinutes: Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null};
+  }
+
+  private readDateExtension(component: ICAL.Component, name: string): string | null {
+    const value = this.stringValue(component, name);
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+  }
+
+  private localDateFromInstant(value: string | null): string | null {
+    if (!value) return null;
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return null;
+    return `${this.pad(date.getFullYear(), 4)}-${this.pad(date.getMonth()+1, 2)}-${this.pad(date.getDate(), 2)}`;
+  }
+
+  private applyCreatedDate(vtodo: ICAL.Component, value: string | null): void {
+    if (!value) { vtodo.removeAllProperties('created'); return; }
+    if (this.localDateFromInstant(this.extractDateTime(vtodo, 'created')) === value) return;
+    vtodo.updatePropertyWithValue('created', ICAL.Time.fromJSDate(this.toCompletedInstant(value), true));
   }
 
   /** A date-only ICAL.Time from a 'YYYY-MM-DD' string, emitted as VALUE=DATE. */

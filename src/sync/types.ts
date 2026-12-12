@@ -19,7 +19,11 @@ export interface CommonTask {
   statusSymbol?: string;
   status: TaskStatus;
   dueDate: string | null;       // 'YYYY-MM-DD'
-  startDate: string | null;     // 'YYYY-MM-DD'
+  startDate: string | null;     // local legacy Tasks field
+  /** Managed only with Abyss; distinct from planned scheduledDate. */
+  abyssStartDate?: string | null;
+  createdDate?: string | null;
+  cancelledDate?: string | null;
   scheduledDate: string | null; // 'YYYY-MM-DD'
   completedDate: string | null; // 'YYYY-MM-DD'
   priority: TaskPriority;
