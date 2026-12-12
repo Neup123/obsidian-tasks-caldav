@@ -13,6 +13,7 @@ class MockTFile extends TFile {
 // Mock App for testing
 const mockApp = {
     vault: {
+        getName: jest.fn().mockReturnValue('Test vault'),
         getAbstractFileByPath: jest.fn(),
         read: jest.fn(),
         modify: jest.fn(),
