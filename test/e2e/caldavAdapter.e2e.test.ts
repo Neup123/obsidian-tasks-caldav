@@ -385,6 +385,34 @@ describe('CalDAVAdapter E2E', () => {
   // real server: create a VTODO carrying foreign properties, apply an update
   // through the adapter, then fetch and assert the foreign data survived.
   // This is the evidence that subsumes PR #140.
+  describe('subtask hierarchy on Radicale', () => {
+    it('creates, re-parents and detaches through real VTODO writes using distinct local and server IDs', async () => {
+      const client = makeClient();
+      const adapter = new CalDAVAdapter(client);
+      await client.connect();
+      const ids: IdMapping = {
+        taskIdToCaldavUid: {a: 'server-a', b: 'server-b', child: 'server-child'},
+        caldavUidToTaskId: {'server-a': 'a', 'server-b': 'b', 'server-child': 'child'},
+      };
+      const task = (uid: string, parentUid: string | null): CommonTask => ({
+        uid, title: uid, status: 'TODO', dueDate: null, startDate: null, scheduledDate: null,
+        completedDate: null, priority: 'none', tags: [], recurrenceRule: '', body: '', parentUid,
+      });
+      await adapter.applyChanges([
+        {type: 'create', task: task('a', null)},
+        {type: 'create', task: task('b', null)},
+        {type: 'create', task: task('child', 'a')},
+      ], ids);
+      const read = async () => (await adapter.fetchTasks(ids)).find(t => t.uid === 'child')!;
+      expect((await read()).parentUid).toBe('a');
+      await adapter.applyChanges([{type: 'update', task: task('child', 'b')}], ids);
+      expect((await read()).parentUid).toBe('b');
+      await adapter.applyChanges([{type: 'update', task: task('child', null)}], ids);
+      expect((await read()).parentUid).toBeUndefined();
+      expect((await adapter.fetchTasks(ids))).toHaveLength(3);
+    });
+  });
+
   describe('foreign-property round-trip (issue #140 / jtx Board)', () => {
     const openTask = (uid: string, title: string, extra: Partial<CommonTask> = {}): CommonTask => ({
       uid,
@@ -607,5 +635,42 @@ describe('CalDAVAdapter E2E', () => {
       expect(tasks[0].title).toBe('Work task');
       expect(tasks[0].tags).toEqual([]);
     });
+  });
+});
+
+
+describe('Abyss extended protocol round-trip', () => {
+  it('stores extended dates, status, estimate, multiple dependencies and rich metadata on real CalDAV', async () => {
+    const client=makeClient();
+    const adapter=new CalDAVAdapter(client);
+    adapter.setExtendedFields(true);
+    await client.connect();
+    const base: CommonTask={uid:'protocol-task',title:'Protocol task',status:'IN_PROGRESS',
+      startDate:null,abyssStartDate:'2027-01-01',createdDate:'2026-12-01',
+      scheduledDate:'2027-01-02',dueDate:'2027-01-03',completedDate:null,
+      priority:'high',tags:['sync'],recurrenceRule:'FREQ=DAILY',recurrenceWhenDone:true,
+      completionPolicy:'keep',completionPolicyExplicit:true,body:'Description',
+      durationMinutes:90,timeOfDay:'08:15',abyssStatusSymbol:'/',
+      parentUid:'dep-a',dependencyUids:['dep-a','dep-b'],
+      abyssProjection:[{name:'comment',type:'text',value:'Comment',timestamp:'2026-12-12'},
+      {name:'link',type:'uri',value:'https://example.org/ref'},
+      {name:'attach',type:'uri',value:'https://example.org/photo.jpg'},
+      {name:'refid',type:'text',value:'urn:obsidian-project:example'},
+      {name:'x-obsidian-tracked-ms',type:'text',value:'3600000'}]};
+    await client.createVTODO(buildVTODO('dep-a','Dependency A'),'dep-a');
+    await client.createVTODO(buildVTODO('dep-b','Dependency B'),'dep-b');
+    await adapter.applyChanges([{type:'create',task:base}],emptyIdMapping);
+    const raw=await client.fetchVTODOByUID(base.uid);
+    expect(raw).toBeTruthy();
+    const todo=new ICAL.Component(ICAL.parse(raw!.data) as unknown[]).getFirstSubcomponent('vtodo')!;
+    expect(todo.getFirstPropertyValue('status')).toBe('IN-PROCESS');
+    expect(todo.getFirstPropertyValue('estimated-duration')).toBe('PT1H30M');
+    expect(todo.getAllProperties('related-to').filter(p=>p.getParameter('reltype')==='DEPENDS-ON').map(p=>p.getFirstValue()).sort()).toEqual(['dep-a','dep-b']);
+    const fetched=(await adapter.fetchTasks(emptyIdMapping)).find(t=>t.caldavId===base.uid);
+    expect(fetched).toMatchObject({status:base.status,abyssStartDate:base.abyssStartDate,
+      scheduledDate:base.scheduledDate,dueDate:base.dueDate,createdDate:base.createdDate,
+      durationMinutes:90,recurrenceWhenDone:true,completionPolicy:'keep',timeOfDay:'08:15'});
+    expect(fetched?.dependencyUids?.sort()).toEqual(['dep-a','dep-b']);
+    expect(fetched?.abyssProjection).toEqual(expect.arrayContaining(base.abyssProjection!));
   });
 });

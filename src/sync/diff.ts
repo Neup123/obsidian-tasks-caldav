@@ -1,4 +1,7 @@
 import { CommonTask, Changeset, SyncChange, Conflict, ConflictStrategy } from './types';
+import { projectionSignature } from '../tasks/abyssProjection';
+import { nativeEntrySignature } from '../tasks/abyssInbound';
+import { dependencySetsEqual } from './dependencies';
 import { detectRecurrenceCompletion } from '../caldav/recurrenceDetector';
 
 /**
@@ -10,12 +13,23 @@ export function tasksEqual(a: CommonTask, b: CommonTask): boolean {
   return (
     a.title === b.title &&
     a.status === b.status &&
+    (a.abyssStatusSymbol ?? null) === (b.abyssStatusSymbol ?? null) &&
     a.dueDate === b.dueDate &&
     a.scheduledDate === b.scheduledDate &&
     a.completedDate === b.completedDate &&
+    (a.abyssStartDate ?? null) === (b.abyssStartDate ?? null) &&
+    (a.createdDate ?? null) === (b.createdDate ?? null) &&
+    (a.cancelledDate ?? null) === (b.cancelledDate ?? null) &&
+    (a.timeOfDay ?? null) === (b.timeOfDay ?? null) &&
+    (a.durationMinutes ?? null) === (b.durationMinutes ?? null) &&
     a.priority === b.priority &&
     a.recurrenceRule === b.recurrenceRule &&
+    (a.recurrenceWhenDone ?? false) === (b.recurrenceWhenDone ?? false) &&
+    (a.completionPolicy ?? 'keep') === (b.completionPolicy ?? 'keep') &&
+    (a.completionPolicyExplicit ?? false) === (b.completionPolicyExplicit ?? false) &&
     a.body === b.body &&
+    (a.parentUid ?? null) === (b.parentUid ?? null) &&
+    dependencySetsEqual(a.dependencyUids,b.dependencyUids) &&
     a.tags.length === b.tags.length &&
     a.tags.every((tag, i) => tag === b.tags[i])
   );
@@ -87,13 +101,18 @@ export function diff(
 
     if (obs && cal && base) {
       // Task exists in all three — check for changes
-      const obsChanged = !tasksEqual(obs, base);
-      const calChanged = !tasksEqual(cal, base);
+      const nativeBaseline = base.abyssProjection !== undefined && obs.abyssProjection !== undefined && cal.abyssProjection !== undefined;
+      const obsNativeChanged = nativeBaseline && nativeEntrySignature(obs.abyssProjection)!==nativeEntrySignature(base.abyssProjection);
+      const calNativeChanged = nativeBaseline && nativeEntrySignature(cal.abyssProjection)!==nativeEntrySignature(base.abyssProjection);
+      const obsChanged = !tasksEqual(obs, base) || obsNativeChanged;
+      const calChanged = !tasksEqual(cal, base) || calNativeChanged;
+      const projectionChanged=obs.abyssProjection!==undefined && projectionSignature(obs.abyssProjection)!==projectionSignature(cal.abyssProjection);
 
       if (obsChanged && calChanged) {
-        if (tasksEqual(obs, cal)) {
+        if (tasksEqual(obs, cal) && (!nativeBaseline || nativeEntrySignature(obs.abyssProjection)===nativeEntrySignature(cal.abyssProjection))) {
           // Convergent edit: both sides arrived at the same value, nothing to do.
           // Baseline catches up on the next successful sync.
+          if(projectionChanged)toCalDAV.push({type:'update',task:obs,previousVersion:base});
           continue;
         }
         // Conflict: both sides modified
@@ -113,6 +132,7 @@ export function diff(
       } else if (calChanged) {
         toObsidian.push({ type: resolveChangeType(cal, base), task: cal, previousVersion: base });
       }
+      else if(projectionChanged) toCalDAV.push({type:'update',task:obs,previousVersion:base});
       // Neither changed — no-op
 
     } else if (obs && !cal && !base) {

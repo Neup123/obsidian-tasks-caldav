@@ -2,8 +2,8 @@ import { FetchHttpClient } from './fetchHttpClient';
 import * as crypto from 'crypto';
 
 export const BAIKAL = {
-  baseUrl: 'http://localhost:8081',
-  davUrl: 'http://localhost:8081/dav.php',
+  baseUrl: process.env.CALDAV_TEST_BAIKAL_URL ?? 'http://localhost:8081',
+  get davUrl() { return `${this.baseUrl}/dav.php`; },
   username: 'admin',
   password: 'admin',
 } as const;

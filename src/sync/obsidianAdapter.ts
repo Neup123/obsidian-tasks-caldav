@@ -5,6 +5,11 @@ import {
 	ObsidianTasksWrapper,
 } from "../tasks/obsidianTasksWrapper";
 import { ObsidianMapper } from "../tasks/obsidianMapper";
+import { planParentChange } from "./parentPlan";
+import { assertAcyclicDependencies, uniqueDependencies, mergeAuthoredDependencies } from './dependencies';
+import { cleanTitle, cleanNotes, preserveAuthoredText, NotesCleaning } from "../utils/outboundText";
+import { externalLinkProperties, projectionSignature } from '../tasks/abyssProjection';
+import { nativeEntries, nativeEntryRows, nativeEntrySignature } from '../tasks/abyssInbound';
 import { generateTaskId } from "../utils/taskIdGenerator";
 import { stripTagIdentifier } from "../utils/tagIdentifier";
 
@@ -19,6 +24,7 @@ export interface ObsidianSyncSettings {
 	newTasksDestination: string;
 	newTasksSection?: string;
 	includeObsidianLink?: boolean;
+	notesCleaning?: NotesCleaning;
 	// Called at normalize time so vault renames are picked up without reconstructing the adapter.
 	getVaultName?: () => string;
 }
@@ -28,9 +34,12 @@ export class ObsidianAdapter {
 	private wrapper: ObsidianTasksWrapper;
 	private settings: ObsidianSyncSettings;
 	private tasksById = new Map<string, ObsidianTask>();
+	private authoredText = new Map<string, {title: string; body: string}>();
 	// Every task ID in the vault (not just this calendar's), so generated IDs
 	// can never collide with a task another calendar or filter owns (#115).
 	private usedIds = new Set<string>();
+	private structuralParents = new Map<string, string>();
+	private currentParents = new Map<string, string | null>();
 
 	constructor(
 		wrapper: ObsidianTasksWrapper,
@@ -91,11 +100,28 @@ export class ObsidianAdapter {
 	): CommonTask[] {
 		const tasks: CommonTask[] = [];
 		this.tasksById = new Map();
+		this.authoredText.clear();
+		this.structuralParents.clear();
+		this.currentParents.clear();
+		const ids = new Map<ObsidianTask, string>();
+		for (const { task } of inputs) {
+			const id = extractId(task);
+			if (id) this.usedIds.add(id);
+		}
+		for (const { task } of inputs) ids.set(task, extractId(task) ?? generateTaskId(this.usedIds));
 
 		for (const { task, body } of inputs) {
-			const taskId = extractId(task) ?? generateTaskId(this.usedIds);
+			const taskId = ids.get(task)!;
 			this.tasksById.set(taskId, task);
 			const common = this.mapper.toCommonTask(task, taskId, body);
+			this.authoredText.set(taskId, {title: common.title, body: common.body});
+			if(common.abyssProjection !== undefined) {
+				const props=[...common.abyssProjection,...externalLinkProperties(common.body)];
+				const seen=new Set<string>();
+				common.abyssProjection=props.filter(p=>{if(p.name!=='link'&&p.name!=='attach')return true;const k=projectionSignature([p]);if(seen.has(k))return false;seen.add(k);return true;});
+			}
+			common.title = cleanTitle(common.title) || "Untitled Task";
+			common.body = cleanNotes(common.body, this.settings.notesCleaning);
 
 			if (this.settings.includeObsidianLink && this.settings.getVaultName) {
 				common.obsidianUrl = this.buildObsidianUrl(
@@ -107,6 +133,32 @@ export class ObsidianAdapter {
 			tasks.push(common);
 		}
 
+		const known = new Set(tasks.map(task => task.uid));
+		for (const common of tasks) {
+			const source = this.tasksById.get(common.uid);
+			if (source?.abyssSource) common.dependencyUids = uniqueDependencies(source.dependsOn ?? [], common.uid, known);
+		}
+		assertAcyclicDependencies(new Map(tasks.filter(task=>task.dependencyUids !== undefined).map(task=>[task.uid,task.dependencyUids ?? []])));
+		for (const { task, parentTask } of inputs) {
+			const id = ids.get(task)!;
+			const structural = parentTask ? ids.get(parentTask) : undefined;
+			if (structural) this.structuralParents.set(id, structural);
+			// Explicit dependencies take precedence over indentation; CalDAV has
+			// one conventional parent, so choose the first eligible dependency.
+			const explicit = task.dependsOn?.find(dep => dep !== id && known.has(dep));
+			this.currentParents.set(id, explicit ?? structural ?? null);
+		}
+		for (const common of tasks) {
+			const parent = this.currentParents.get(common.uid) ?? null;
+			const seen = new Set([common.uid]);
+			let cursor = parent;
+			while (cursor && !seen.has(cursor)) {
+				seen.add(cursor);
+				cursor = this.currentParents.get(cursor) ?? null;
+			}
+			common.parentUid = cursor ? null : parent;
+		}
+		for (const common of tasks) this.currentParents.set(common.uid, common.parentUid ?? null);
 		return tasks;
 	}
 
@@ -129,24 +181,42 @@ export class ObsidianAdapter {
 
 		// used by the create and update cases; the complete case delegates serialisation to obsidian-tasks
 		const { format, globalFilter } = await this.wrapper.getTasksPluginConfig();
-		for (const change of changes) {
+		const references = new Map(this.tasksById);
+		for (const change of this.orderCreatesParentFirst(changes)) {
 			try {
 				switch (change.type) {
 					case "create": {
 						// change.task.uid is already the stable local task ID,
 						// minted and mapped at discovery by the sync engine.
-						const markdown = this.mapper.toMarkdown(
-							change.task,
+						const parent = change.task.parentUid ? references.get(change.task.parentUid) ?? this.wrapper.findTaskById(change.task.parentUid) : null;
+						const symbol = change.task.abyssStatusSymbol == null ? await this.wrapper.getAbyssStatusSymbol?.(change.task.status) : await this.wrapper.getAbyssStatusSymbol?.(change.task.status, change.task.abyssStatusSymbol);
+						const payload = {
+							...change.task,
+							...(symbol !== undefined ? {statusSymbol: symbol} : {}),
+							...(change.task.dependencyUids !== undefined ? {dependsOn: mergeAuthoredDependencies([],change.task.dependencyUids,new Set([...references.keys(),...changes.map(item=>item.task.uid)]),change.task.parentUid ?? null,!parent)} : !parent && change.task.parentUid ? {dependsOn: [change.task.parentUid]} : {}),
+						};
+						let markdown = this.mapper.toMarkdown(
+							payload,
 							this.settings.syncTag,
 							format,
 							globalFilter,
 						);
 
-						await this.wrapper.createTask(
-							markdown,
-							this.settings.newTasksDestination,
-							this.settings.newTasksSection,
-						);
+						if(this.wrapper.usesAbyss?.()&&nativeEntries(change.task.abyssProjection).length){
+							const head=markdown.split('\n')[0];
+							const body=change.task.body.split('\n').filter(Boolean).map(l=>'    - > '+l);
+							const rows=nativeEntries(change.task.abyssProjection).flatMap(p=>nativeEntryRows(p).map(r=>'    '+r));
+							markdown=[head,...body,...rows].join('\n');
+						}
+						if (parent) await this.wrapper.insertSubtask(parent, markdown);
+						else await this.wrapper.createTask(markdown, this.settings.newTasksDestination, this.settings.newTasksSection);
+						// The Tasks cache need not refresh during a batch. A stable ID
+						// and file path suffice to locate a freshly written parent.
+						references.set(change.task.uid, {
+							id: change.task.uid,
+							originalMarkdown: markdown.split('\n')[0],
+							taskLocation: { path: parent?.taskLocation.path ?? this.settings.newTasksDestination },
+						} as ObsidianTask);
 						break;
 					}
 
@@ -159,16 +229,42 @@ export class ObsidianAdapter {
 						// startDate (🛫) is local-only and never syncs; carry the
 						// vault's value so a CalDAV rewrite doesn't erase it.
 						const localStart = this.mapper.toCommonTask(existingTask, change.task.uid).startDate;
+						let writeTarget = existingTask;
+						if(existingTask.abyssProjection!==undefined && change.task.abyssProjection!==undefined && nativeEntrySignature(existingTask.abyssProjection)!==nativeEntrySignature(change.task.abyssProjection)){
+							writeTarget=await this.wrapper.applyAbyssNativeEntries(existingTask,existingTask.abyssProjection,change.task.abyssProjection);
+						}
+						if (existingTask.abyssSource && (this.mapper.toCommonTask(existingTask, change.task.uid).status !== change.task.status || (change.task.abyssStatusSymbol != null && change.task.abyssStatusSymbol !== existingTask.status.configuration.symbol))) {
+							const result = change.task.abyssStatusSymbol == null ? await this.wrapper.applyAbyssStatus(existingTask, change.task.status) : await this.wrapper.applyAbyssStatus(existingTask, change.task.status, false, change.task.abyssStatusSymbol);
+							if (!result.task) throw new Error('Abyss status transition changed task identity; reconcile before rewriting');
+							writeTarget = result.task;
+						}
+						const authored=this.authoredText.get(change.task.uid);
+						const bodyChanged=!authored || cleanNotes(authored.body,this.settings.notesCleaning)!==change.task.body;
+						const nativeDescription=existingTask.abyssDescription!==undefined || (existingTask.abyssProjection!==undefined && nativeEntries(existingTask.abyssProjection).length>0);
+						if(nativeDescription && bodyChanged)writeTarget=await this.wrapper.setAbyssDescription(writeTarget,change.task.body);
+						const previousParent = this.currentParents.get(change.task.uid) ?? null;
+						const nextParent = change.task.parentUid ?? null;
+						const parent = nextParent ? references.get(nextParent) ?? this.wrapper.findTaskById(nextParent) : null;
+						const known = new Set(references.keys());
+						if (parent && nextParent) known.add(nextParent);
+						const plan = planParentChange({
+							previous: previousParent, next: nextParent,
+							structural: this.structuralParents.get(change.task.uid) ?? null,
+							sameNote: parent?.taskLocation.path === writeTarget.taskLocation.path,
+							dependencies: existingTask.dependsOn ?? [],
+							known,
+						});
+						const dependsOn = change.task.dependencyUids === undefined ? plan.dependencies : mergeAuthoredDependencies(plan.dependencies,change.task.dependencyUids,new Set([...known,...changes.map(item=>item.task.uid)]),nextParent,!!nextParent && (!parent || plan.dependencies.includes(nextParent)));
+						if (plan.move === 'detach') await this.wrapper.reparentTaskInVault(writeTarget, null);
+						if (plan.move === 'nest' && parent) await this.wrapper.reparentTaskInVault(writeTarget, parent);
 						const markdown = this.mapper.toMarkdown(
-							{ ...change.task, startDate: localStart },
+							{ ...change.task, ...preserveAuthoredText(change.task, this.authoredText.get(change.task.uid), this.settings.notesCleaning), startDate: change.task.abyssStartDate === undefined ? localStart : change.task.abyssStartDate, dependsOn, ...(writeTarget.abyssSource ? {statusSymbol: writeTarget.status.configuration.symbol} : {}) },
 							this.settings.syncTag,
 							format,
 							globalFilter,
 						);
-						await this.wrapper.updateTaskInVault(
-							existingTask,
-							markdown,
-						);
+						if(existingTask.abyssProjection !== undefined && (!bodyChanged||nativeDescription)) await this.wrapper.updateTaskInVault(writeTarget,markdown,true);
+						else await this.wrapper.updateTaskInVault(writeTarget,markdown);
 						break;
 					}
 
@@ -178,6 +274,18 @@ export class ObsidianAdapter {
 							this.wrapper.findTaskById(change.task.uid);
 						if (!existingTask) continue;
 
+						if (existingTask.abyssSource) {
+							const outcome = await this.wrapper.applyAbyssStatus(existingTask, 'DONE', true);
+							// A completed VTODO is the old occurrence; retain its identity.
+							// A date-bumped open VTODO is the next occurrence, so remap only that case.
+							let nextId=outcome.nextId;
+							if(outcome.nextTask){
+								nextId=this.reserveTaskId();
+								await this.wrapper.stampTaskId(outcome.nextTask,nextId,format);
+							}
+							if (nextId && change.task.status !== 'DONE') completionRemappings.push({oldTaskId: change.task.uid, newTaskId: nextId});
+							break;
+						}
 						const toggleFn = this.wrapper.getToggleCommand();
 						if (!toggleFn) {
 							throw new Error('obsidian-tasks API not available for task completion');
@@ -214,7 +322,9 @@ export class ObsidianAdapter {
 						break;
 				}
 			} catch (error) {
-				if (change.type === "complete") throw error;
+				if (change.type === "complete" || this.wrapper.usesAbyss?.() ||
+					(change.type === "update" && (this.currentParents.get(change.task.uid) ?? null) !== (change.task.parentUid ?? null)) ||
+					(change.type === "create" && change.task.parentUid)) throw error;
 				console.error(
 					`Failed to apply ${change.type} for task ${change.task.uid}:`,
 					error,
@@ -232,27 +342,13 @@ export class ObsidianAdapter {
 	 * same identities instead of minting new IDs and duplicating tasks.
 	 */
 	async writeBackIds(obsidianTasks: CommonTask[]): Promise<void> {
-		const { format, globalFilter } = await this.wrapper.getTasksPluginConfig();
+		const { format } = await this.wrapper.getTasksPluginConfig();
 		for (const task of obsidianTasks) {
 			const original = this.tasksById.get(task.uid);
-			if (!original) continue;
-			// Only write back if the original task had no ID
-			if (this.wrapper.extractId(original)) continue;
-
-			try {
-				const markdown = this.mapper.toMarkdown(
-					task,
-					this.settings.syncTag,
-					format,
-					globalFilter,
-				);
-				await this.wrapper.updateTaskInVault(original, markdown);
-			} catch (error) {
-				console.error(
-					`[ObsidianAdapter] Failed to write back ID for task ${task.uid}:`,
-					error,
-				);
-			}
+			if (!original || this.wrapper.extractId(original)) continue;
+			// A failed stamp must abort before server writes; otherwise a retry
+			// could mint a different identity and create a duplicate VTODO.
+			await this.wrapper.stampTaskId(original, task.uid, format);
 		}
 	}
 
@@ -260,6 +356,22 @@ export class ObsidianAdapter {
 	 * Look up the original ObsidianTask by its assigned ID.
 	 * Used by SyncEngine for mapping resolution after sync.
 	 */
+	private orderCreatesParentFirst(changes: SyncChange[]): SyncChange[] {
+		const creates = changes.filter(c => c.type === 'create');
+		const byUid = new Map(creates.map(c => [c.task.uid, c]));
+		const visited = new Set<string>();
+		const ordered: SyncChange[] = [];
+		const visit = (change: SyncChange) => {
+			if (visited.has(change.task.uid)) return;
+			visited.add(change.task.uid);
+			const parent = change.task.parentUid ? byUid.get(change.task.parentUid) : undefined;
+			if (parent) visit(parent);
+			ordered.push(change);
+		};
+		for (const change of creates) visit(change);
+		return [...ordered, ...changes.filter(c => c.type !== 'create')];
+	}
+
 	findOriginalTask(uid: string): ObsidianTask | undefined {
 		return this.tasksById.get(uid);
 	}

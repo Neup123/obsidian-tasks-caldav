@@ -386,6 +386,25 @@ class CalDAVSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl)
+			.setName('Task source')
+			.setDesc('Automatic selection prefers the original task provider when both are enabled. The alternative provider supports extended time fields.')
+			.addDropdown(dropdown => dropdown.addOption('auto', 'Auto-detect').addOption('tasks', 'Tasks').addOption('abyss', 'Abyss')
+				.setValue(this.plugin.settings.taskSource ?? 'auto')
+				.onChange(async value => {
+					if (value !== 'auto' && value !== 'tasks' && value !== 'abyss') return;
+					this.plugin.settings.taskSource = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName('Include project details')
+			.setDesc('Also export project status, tags and custom fields to synced calendars; off by default because project data may be private.')
+			.addToggle(toggle => toggle.setValue(this.plugin.settings.includeAbyssProjectFields === true).onChange(async value => {
+				this.plugin.settings.includeAbyssProjectFields = value;
+				await this.plugin.saveSettings();
+			}));
+
+		new Setting(containerEl)
 			.setName('New tasks destination')
 			.setDesc('File where new calendar tasks will be added')
 			.addText(text => text
@@ -408,12 +427,34 @@ class CalDAVSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl)
+			.setName('Notes format for calendar sync')
+			.setDesc('Task titles always use plain text. Choose whether notes retain standard Markdown, become plain text, or retain all authored markup.')
+			.addDropdown(dropdown => dropdown.addOption('markdown', 'Keep standard Markdown').addOption('plain', 'Plain text').addOption('none', 'Unchanged')
+				.setValue(this.plugin.settings.notesCleaning ?? 'markdown')
+				.onChange(async value => {
+					if (value !== 'markdown' && value !== 'plain' && value !== 'none') return;
+					this.plugin.settings.notesCleaning = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
 			.setName('Include Obsidian link in synced tasks')
 			.setDesc('Embed a deep link to each synced task so you can open it in Obsidian from your calendar client. The link refreshes only when the task itself changes, so moving the source file will not update already-synced tasks. Existing link lines inside task bodies are stripped on sync-back.')
 			.addToggle(toggle => toggle
 				.setValue(this.plugin.settings.includeObsidianLink)
 				.onChange(async (value) => {
 					this.plugin.settings.includeObsidianLink = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName('Obsidian description link format')
+			.setDesc('When links are enabled, choose a raw URL or a Markdown link. Both appear in a separate paragraph at the end. Applies on the next task write.')
+			.addDropdown(dropdown => dropdown.addOption('raw', 'Raw URL at end').addOption('markdown', 'Markdown link at end')
+				.setValue(this.plugin.settings.obsidianLinkFormat ?? 'raw')
+				.onChange(async value => {
+					if (value !== 'raw' && value !== 'markdown') return;
+					this.plugin.settings.obsidianLinkFormat = value;
 					await this.plugin.saveSettings();
 				}));
 

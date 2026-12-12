@@ -1,7 +1,9 @@
 import { RRule } from 'rrule';
-import { CommonTask, TaskStatus, TaskPriority } from '../sync/types';
+import { CommonTask, TaskStatus } from '../sync/types';
 import { ObsidianTask } from './obsidianTasksWrapper';
 import { stripInlineTags } from '../utils/inlineTags';
+import { durationMarkdown } from './taskSource';
+import { priorityMarkdown, taskPriorityFromCode } from './priorityFields';
 
 /**
  * Maps between obsidian-tasks Task objects and CommonTask.
@@ -30,10 +32,13 @@ export class ObsidianMapper {
       startDate: this.formatDate(task.startDate),
       scheduledDate: this.formatDate(task.scheduledDate),
       completedDate: this.formatDate(task.doneDate),
-      priority: this.mapPriority(task.priority),
+      priority: taskPriorityFromCode(task.priority),
       tags: this.cleanTags(task.tags || []),
       recurrenceRule: task.recurrence ? this.extractRecurrenceRule(task.recurrence) : '',
       body,
+      ...(task.abyssProjection !== undefined ? {abyssProjection: task.abyssProjection} : {}),
+      ...(task.abyssSource ? { abyssStartDate: this.formatDate(task.startDate), createdDate: this.formatDate(task.createdDate), cancelledDate: this.formatDate(task.cancelledDate), timeOfDay: task.timeOfDay ?? null, durationMinutes: task.durationMinutes ?? null, statusSymbol: task.status.configuration.symbol, abyssStatusSymbol: task.status.configuration.symbol, recurrenceWhenDone: /\s+when\s+done\s*$/i.test(task.recurrence?.toText() ?? ''), completionPolicy: task.completionPolicy ?? null, completionPolicyExplicit: task.completionPolicyExplicit ?? false } : {}),
+      ...(task.dependsOn?.length ? { dependsOn: [...task.dependsOn] } : {}),
     };
   }
 
@@ -54,7 +59,7 @@ export class ObsidianMapper {
   }
 
   private toEmojiMarkdown(task: CommonTask, syncTag?: string, globalFilter?: string): string {
-    let line = task.status === 'DONE' ? '- [x] ' : '- [ ] ';
+    let line = task.statusSymbol !== undefined ? '- [' + task.statusSymbol + '] ' : task.status === 'DONE' ? '- [x] ' : '- [ ] ';
 
     line += task.title;
 
@@ -64,9 +69,12 @@ export class ObsidianMapper {
       line += ` #${tag}`;
     }
 
-    if (task.startDate) {
-      line += ` 🛫 ${task.startDate}`;
-    }
+    line += priorityMarkdown(task.priority, 'emoji');
+
+    const start = task.abyssStartDate === undefined ? task.startDate : task.abyssStartDate;
+    if (task.createdDate) line += ` ➕ ${task.createdDate}`;
+    if (start) line += ` 🛫 ${start}`;
+    if (task.cancelledDate) line += ` ❌ ${task.cancelledDate}`;
     if (task.scheduledDate) {
       line += ` ⏳ ${task.scheduledDate}`;
     }
@@ -80,10 +88,14 @@ export class ObsidianMapper {
     if (task.recurrenceRule) {
       const text = this.rruleToText(task.recurrenceRule);
       if (text) {
-        line += ` 🔁 ${text}`;
+        line += ` 🔁 ${text}${task.recurrenceWhenDone ? ' when done' : ''}`;
       }
     }
 
+    if (task.completionPolicyExplicit && task.completionPolicy) line += ` 🏁 ${task.completionPolicy}`;
+    if (task.timeOfDay) line += ` ⏰ ${task.timeOfDay}`;
+    if (task.durationMinutes) line += ` ⏱️ ${durationMarkdown(task.durationMinutes)}`;
+    if (task.dependsOn?.length) line += ` ⛔ ${task.dependsOn.join(',')}`;
     line += ` 🆔 ${task.uid}`;
 
     line += this.trailingTagSuffix(syncTagName, globalFilterName);
@@ -92,7 +104,7 @@ export class ObsidianMapper {
   }
 
   private toDataviewMarkdown(task: CommonTask, syncTag?: string, globalFilter?: string): string {
-    let line = task.status === 'DONE' ? '- [x] ' : '- [ ] ';
+    let line = task.statusSymbol !== undefined ? '- [' + task.statusSymbol + '] ' : task.status === 'DONE' ? '- [x] ' : '- [ ] ';
 
     line += task.title;
 
@@ -101,6 +113,8 @@ export class ObsidianMapper {
     for (const tag of this.nonReservedTags(task.tags, syncTagName, globalFilterName)) {
       line += ` #${tag}`;
     }
+
+    line += priorityMarkdown(task.priority, 'dataview');
 
     // Dates in obsidian-tasks order: start, scheduled, due, completed
     if (task.startDate) {
@@ -123,6 +137,7 @@ export class ObsidianMapper {
       }
     }
 
+    if (task.dependsOn?.length) line += ` [dependsOn:: ${task.dependsOn.join(',')}]`;
     line += ` [id:: ${task.uid}]`;
 
     line += this.trailingTagSuffix(syncTagName, globalFilterName);
@@ -184,21 +199,10 @@ export class ObsidianMapper {
   }
 
   private mapStatus(task: ObsidianTask): TaskStatus {
+    if (task.abyssSource && task.status.configuration.type === 'CANCELLED') return 'CANCELLED';
+    if (task.abyssSource && task.status.configuration.type === 'IN_PROGRESS') return 'IN_PROGRESS';
     if (task.isDone) return 'DONE';
     return 'TODO';
-  }
-
-  /** obsidian-tasks encodes priority as an enum where None ('3') sits mid-range. */
-  private mapPriority(priority: string): TaskPriority {
-    const map: Record<string, TaskPriority> = {
-      '0': 'highest',
-      '1': 'high',
-      '2': 'medium',
-      '3': 'none',
-      '4': 'low',
-      '5': 'lowest',
-    };
-    return map[priority] || 'none';
   }
 
   /**

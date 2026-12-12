@@ -1,4 +1,6 @@
-export type TaskStatus = 'TODO' | 'DONE' | 'CANCELLED';
+import type { AbyssWireProperty } from '../tasks/abyssProjection';
+
+export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED';
 export type TaskPriority = 'none' | 'lowest' | 'low' | 'medium' | 'high' | 'highest';
 
 export interface CommonTask {
@@ -12,18 +14,50 @@ export interface CommonTask {
   // Absent on Obsidian-sourced tasks.
   caldavId?: string;
   title: string;
+  /** Abyss-only wall-clock time and estimated duration; undefined means unmanaged. */
+  timeOfDay?: string | null;
+  durationMinutes?: number | null;
+  /** Local checkbox symbol for custom Abyss statuses; never participates in diff. */
+  statusSymbol?: string;
+  /** Optional exact Abyss checkbox symbol; authoritative category is status. */
+  abyssStatusSymbol?: string | null;
   status: TaskStatus;
   dueDate: string | null;       // 'YYYY-MM-DD'
-  startDate: string | null;     // 'YYYY-MM-DD'
+  startDate: string | null;     // local legacy Tasks field
+  /** Managed only with Abyss; distinct from planned scheduledDate. */
+  abyssStartDate?: string | null;
+  createdDate?: string | null;
+  cancelledDate?: string | null;
   scheduledDate: string | null; // 'YYYY-MM-DD'
   completedDate: string | null; // 'YYYY-MM-DD'
   priority: TaskPriority;
   tags: string[];               // without # prefix
   recurrenceRule: string;       // RRULE string or ''
+  /** Abyss recurrence relative to completion and native completion policy. */
+  recurrenceWhenDone?: boolean;
+  completionPolicy?: 'keep' | 'delete' | null;
+  completionPolicyExplicit?: boolean;
+  /** Outbound native Abyss metadata, never used to overwrite a local task. */
+  abyssProjection?: AbyssWireProperty[];
+  /** Baseline native entries a write may replace; never persisted. */
+  managedProjectionBefore?: AbyssWireProperty[];
   body: string;                 // multi-line body text, '' = no body
   // Outbound-only: set by ObsidianAdapter when includeObsidianLink is enabled.
   // Never populated on inbound, and must not participate in diff equality.
   obsidianUrl?: string;
+  // Parent task's sync UID for subtask hierarchy. null/absent = top-level.
+  // Maps to VTODO RELATED-TO;RELTYPE=PARENT on the CalDAV side.
+  parentUid?: string | null;
+  // Inbound raw identity, resolved again after newly pulled tasks receive local IDs.
+  caldavParentId?: string;
+  // Local-only dependency metadata, retained when rewriting vault markdown.
+  dependsOn?: string[];
+  /** All eligible Abyss prerequisites, separate from the legacy single parent. */
+  dependencyUids?: string[];
+  /** Raw server dependency identities, resolved after allocation; not persisted. */
+  caldavDependencyIds?: string[];
+  /** Server identities this write is permitted to manage; not persisted. */
+  managedDependencyIds?: string[];
 }
 
 export interface SyncChange {

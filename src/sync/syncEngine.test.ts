@@ -86,6 +86,7 @@ const mockGetAllTasksWithBody = jest.fn().mockResolvedValue([]);
 const mockFindTaskById = jest.fn().mockReturnValue(null);
 const mockCreateTask = jest.fn().mockResolvedValue(undefined);
 const mockUpdateTaskInVault = jest.fn().mockResolvedValue(undefined);
+const mockStampTaskId = jest.fn().mockResolvedValue(undefined);
 const mockGetTaskId = jest.fn().mockImplementation((task: ObsidianTask) => task.id || null);
 const mockFilterByTag = jest.fn().mockImplementation(
   (inputs: Array<{ task: ObsidianTask }>, syncTag?: string) => {
@@ -113,6 +114,7 @@ jest.mock('../tasks/obsidianTasksWrapper', () => ({
     findTaskById: mockFindTaskById,
     createTask: mockCreateTask,
     updateTaskInVault: mockUpdateTaskInVault,
+    stampTaskId: mockStampTaskId,
     getTaskId: mockGetTaskId,
     filterByTag: mockFilterByTag,
     extractId: mockExtractId,
@@ -171,6 +173,7 @@ describe('SyncEngine', () => {
     mockFindTaskById.mockReturnValue(null);
     mockCreateTask.mockResolvedValue(undefined);
     mockUpdateTaskInVault.mockResolvedValue(undefined);
+    mockStampTaskId.mockResolvedValue(undefined);
     mockGetTaskId.mockImplementation((task: ObsidianTask) => task.id || null);
     mockFilterByTag.mockImplementation(
       (inputs: Array<{ task: ObsidianTask }>, syncTag?: string) => {
@@ -741,9 +744,8 @@ describe('SyncEngine', () => {
       const result = await engine.sync();
 
       expect(result.success).toBe(true);
-      expect(mockUpdateTaskInVault).toHaveBeenCalledTimes(1);
-      const newMarkdown = (mockUpdateTaskInVault.mock.calls[0] as [ObsidianTask, string])[1];
-      expect(newMarkdown).toContain('🆔');
+      expect(mockStampTaskId).toHaveBeenCalledTimes(1);
+      expect(mockStampTaskId).toHaveBeenCalledWith(task, expect.stringMatching(/^\d{8}-[0-9a-f]{4,}$/), 'emoji');
     });
 
     it('should not write IDs during dry run', async () => {
@@ -761,7 +763,7 @@ describe('SyncEngine', () => {
       const result = await engine.sync({ dryRun: true });
 
       expect(result.success).toBe(true);
-      expect(mockUpdateTaskInVault).not.toHaveBeenCalled();
+      expect(mockStampTaskId).not.toHaveBeenCalled();
     });
 
     it('should not write IDs for tasks that already have them', async () => {
@@ -778,7 +780,7 @@ describe('SyncEngine', () => {
       await engine.initialize();
       await engine.sync();
 
-      expect(mockUpdateTaskInVault).not.toHaveBeenCalled();
+      expect(mockStampTaskId).not.toHaveBeenCalled();
     });
 
     it('should only write IDs for tasks matching the sync tag', async () => {
@@ -801,11 +803,9 @@ describe('SyncEngine', () => {
       await engine.initialize();
       await engine.sync();
 
-      const writebackCalls = mockUpdateTaskInVault.mock.calls.filter(
-        (call: [ObsidianTask, string]) => call[1].includes('🆔')
-      );
+      const writebackCalls = mockStampTaskId.mock.calls;
       expect(writebackCalls).toHaveLength(1);
-      expect((writebackCalls[0] as [ObsidianTask, string])[0]).toBe(syncedTask);
+      expect((writebackCalls[0] as [ObsidianTask, string, string])[0]).toBe(syncedTask);
     });
   });
 
@@ -1983,10 +1983,22 @@ describe('SyncEngine', () => {
       const result = await engine.sync();
 
       expect(result.success).toBe(false);
-      const stamped = mockUpdateTaskInVault.mock.calls
-        .filter(([, content]) => typeof content === 'string' && content.includes('🆔 '));
+      const stamped = mockStampTaskId.mock.calls;
       expect(stamped).toHaveLength(1);
     });
+  });
+
+  it('does not push a new VTODO if the local ID stamp fails', async () => {
+    mockGetAllTasksWithBody.mockResolvedValue(withBody(makeObsidianTask({
+      id: '', description: 'Unstamped', originalMarkdown: '- [ ] Unstamped',
+    })));
+    mockStampTaskId.mockRejectedValue(new Error('Source changed'));
+    const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings());
+    await engine.initialize();
+    const result = await engine.sync();
+    expect(result.success).toBe(false);
+    expect(mockCreateVTODO).not.toHaveBeenCalled();
+    expect(mockSave).not.toHaveBeenCalled();
   });
 
   describe('sync progress reporting', () => {
