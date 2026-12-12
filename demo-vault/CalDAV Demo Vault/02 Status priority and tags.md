@@ -1,8 +1,8 @@
 # Status, priority and tags
 
-- [ ] S01 Highest #demo ⏫
-- [ ] S02 High #demo 🔼
-- [ ] S03 Medium #demo 🔺
+- [ ] S01 Highest #demo 🔺
+- [ ] S02 High #demo ⏫
+- [ ] S03 Medium #demo 🔼
 - [ ] S04 Normal #demo
 - [ ] S05 Low #demo 🔽
 - [ ] S06 Lowest #demo ⏬
