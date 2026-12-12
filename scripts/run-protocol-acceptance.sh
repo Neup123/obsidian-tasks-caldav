@@ -18,6 +18,7 @@ if ! $ready; then cat "$workdir/server.log"; exit 1; fi
 case "${1:-core}" in
   core) npm run test:core ;;
   matrix) npm test -- --runInBand ;;
+  demo) DEMO_SEED_PROJECTS=0 xvfb-run -a npx --no-install wdio run wdio.demo-acceptance.conf.mts ;;
   smoke) xvfb-run -a npm run test:wdio:ci ;;
   live) node scripts/prepare-wdio-vault.mjs
     FORK_TEST_SOURCE="${FORK_TEST_SOURCE:-abyss}" xvfb-run -a npx --no-install wdio run wdio.fork-acceptance.conf.mts ;;
