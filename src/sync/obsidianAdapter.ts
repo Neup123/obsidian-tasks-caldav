@@ -9,6 +9,7 @@ import { planParentChange } from "./parentPlan";
 import { assertAcyclicDependencies, uniqueDependencies, mergeAuthoredDependencies } from './dependencies';
 import { cleanTitle, cleanNotes, preserveAuthoredText, NotesCleaning } from "../utils/outboundText";
 import { externalLinkProperties, projectionSignature } from '../tasks/abyssProjection';
+import { nativeEntries, nativeEntryRows, nativeEntrySignature } from '../tasks/abyssInbound';
 import { generateTaskId } from "../utils/taskIdGenerator";
 import { stripTagIdentifier } from "../utils/tagIdentifier";
 
@@ -194,13 +195,19 @@ export class ObsidianAdapter {
 							...(symbol !== undefined ? {statusSymbol: symbol} : {}),
 							...(change.task.dependencyUids !== undefined ? {dependsOn: mergeAuthoredDependencies([],change.task.dependencyUids,new Set([...references.keys(),...changes.map(item=>item.task.uid)]),change.task.parentUid ?? null,!parent)} : !parent && change.task.parentUid ? {dependsOn: [change.task.parentUid]} : {}),
 						};
-						const markdown = this.mapper.toMarkdown(
+						let markdown = this.mapper.toMarkdown(
 							payload,
 							this.settings.syncTag,
 							format,
 							globalFilter,
 						);
 
+						if(this.wrapper.usesAbyss?.()&&nativeEntries(change.task.abyssProjection).length){
+							const head=markdown.split('\n')[0];
+							const body=change.task.body.split('\n').filter(Boolean).map(l=>'    - > '+l);
+							const rows=nativeEntries(change.task.abyssProjection).flatMap(p=>nativeEntryRows(p).map(r=>'    '+r));
+							markdown=[head,...body,...rows].join('\n');
+						}
 						if (parent) await this.wrapper.insertSubtask(parent, markdown);
 						else await this.wrapper.createTask(markdown, this.settings.newTasksDestination, this.settings.newTasksSection);
 						// The Tasks cache need not refresh during a batch. A stable ID
@@ -223,6 +230,9 @@ export class ObsidianAdapter {
 						// vault's value so a CalDAV rewrite doesn't erase it.
 						const localStart = this.mapper.toCommonTask(existingTask, change.task.uid).startDate;
 						let writeTarget = existingTask;
+						if(existingTask.abyssProjection!==undefined && change.task.abyssProjection!==undefined && nativeEntrySignature(existingTask.abyssProjection)!==nativeEntrySignature(change.task.abyssProjection)){
+							writeTarget=await this.wrapper.applyAbyssNativeEntries(existingTask,existingTask.abyssProjection,change.task.abyssProjection);
+						}
 						if (existingTask.abyssSource && (this.mapper.toCommonTask(existingTask, change.task.uid).status !== change.task.status || (change.task.abyssStatusSymbol != null && change.task.abyssStatusSymbol !== existingTask.status.configuration.symbol))) {
 							const result = change.task.abyssStatusSymbol == null ? await this.wrapper.applyAbyssStatus(existingTask, change.task.status) : await this.wrapper.applyAbyssStatus(existingTask, change.task.status, false, change.task.abyssStatusSymbol);
 							if (!result.task) throw new Error('Abyss status transition changed task identity; reconcile before rewriting');
@@ -230,7 +240,7 @@ export class ObsidianAdapter {
 						}
 						const authored=this.authoredText.get(change.task.uid);
 						const bodyChanged=!authored || cleanNotes(authored.body,this.settings.notesCleaning)!==change.task.body;
-						const nativeDescription=existingTask.abyssDescription!==undefined;
+						const nativeDescription=existingTask.abyssDescription!==undefined || (existingTask.abyssProjection!==undefined && nativeEntries(existingTask.abyssProjection).length>0);
 						if(nativeDescription && bodyChanged)writeTarget=await this.wrapper.setAbyssDescription(writeTarget,change.task.body);
 						const previousParent = this.currentParents.get(change.task.uid) ?? null;
 						const nextParent = change.task.parentUid ?? null;

@@ -2,6 +2,7 @@ import { App, TFile } from 'obsidian';
 import { chooseTaskSource, TaskSource } from './taskSource';
 import { AbyssTaskSource, isAbyssProvider } from './abyssTaskSource';
 import type { AbyssWireProperty } from './abyssProjection';
+import { nativeEntrySignature, patchNativeEntries } from './abyssInbound';
 import type { TaskStatus } from '../sync/types';
 import { stampTaskIdInLine } from '../utils/taskIdGenerator';
 
@@ -121,6 +122,29 @@ export class ObsidianTasksWrapper {
     async setAbyssDescription(task: ObsidianTask, body: string): Promise<ObsidianTask> {
         if(!this.abyss)throw new Error('Abyss source is not active');
         return this.abyss.setDescription(task,body);
+    }
+
+    async applyAbyssNativeEntries(task:ObsidianTask,before:AbyssWireProperty[],after:AbyssWireProperty[]):Promise<ObsidianTask> {
+        if(!this.abyss)throw new Error('Abyss source is not active');
+        if(nativeEntrySignature(before)===nativeEntrySignature(after))return task;
+        if(!task.id)throw new Error('Native entry update requires stable task ID');
+        const file=this.app.vault.getAbstractFileByPath(task.taskLocation.path);
+        if(!(file instanceof TFile))throw new Error('Native entry source file missing');
+        await this.app.vault.process(file,content=>{
+            const lines=content.split(/\r?\n/);
+            const matches=lines.map((l,i)=>({l,i})).filter(({l})=>isTaskLine(l)&&(l.match(/🆔\s+(\S+)/)?.[1]===task.id||l.match(/\[id::\s*([^\]]+)\]/)?.[1].trim()===task.id));
+            if(matches.length!==1)throw new Error('Ambiguous native entry task identity');
+            return patchNativeEntries(content,matches[0].i,task.originalMarkdown,before,after);
+        });
+        // Observe native parsed values, not just our written text. A stale index
+        // must never advance the shared baseline.
+        for(let attempt=0;attempt<6;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,150));
+            const tasks=await this.abyss.list();
+            const matches=tasks.filter(item=>item.id===task.id);
+            if(matches.length===1&&nativeEntrySignature(matches[0].abyssProjection)===nativeEntrySignature(after))return matches[0];
+        }
+        throw new Error('Native entry mutation readback differs; reconcile before retry');
     }
 
     async getAbyssStatusSymbol(status: TaskStatus, preferred?: string | null): Promise<string | undefined> {

@@ -39,6 +39,8 @@ export interface CommonTask {
   completionPolicyExplicit?: boolean;
   /** Outbound native Abyss metadata, never used to overwrite a local task. */
   abyssProjection?: AbyssWireProperty[];
+  /** Baseline native entries a write may replace; never persisted. */
+  managedProjectionBefore?: AbyssWireProperty[];
   body: string;                 // multi-line body text, '' = no body
   // Outbound-only: set by ObsidianAdapter when includeObsidianLink is enabled.
   // Never populated on inbound, and must not participate in diff equality.

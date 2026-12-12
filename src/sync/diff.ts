@@ -1,5 +1,6 @@
 import { CommonTask, Changeset, SyncChange, Conflict, ConflictStrategy } from './types';
 import { projectionSignature } from '../tasks/abyssProjection';
+import { nativeEntrySignature } from '../tasks/abyssInbound';
 import { dependencySetsEqual } from './dependencies';
 import { detectRecurrenceCompletion } from '../caldav/recurrenceDetector';
 
@@ -100,12 +101,15 @@ export function diff(
 
     if (obs && cal && base) {
       // Task exists in all three — check for changes
-      const obsChanged = !tasksEqual(obs, base);
-      const calChanged = !tasksEqual(cal, base);
+      const nativeBaseline = base.abyssProjection !== undefined && obs.abyssProjection !== undefined && cal.abyssProjection !== undefined;
+      const obsNativeChanged = nativeBaseline && nativeEntrySignature(obs.abyssProjection)!==nativeEntrySignature(base.abyssProjection);
+      const calNativeChanged = nativeBaseline && nativeEntrySignature(cal.abyssProjection)!==nativeEntrySignature(base.abyssProjection);
+      const obsChanged = !tasksEqual(obs, base) || obsNativeChanged;
+      const calChanged = !tasksEqual(cal, base) || calNativeChanged;
       const projectionChanged=obs.abyssProjection!==undefined && projectionSignature(obs.abyssProjection)!==projectionSignature(cal.abyssProjection);
 
       if (obsChanged && calChanged) {
-        if (tasksEqual(obs, cal)) {
+        if (tasksEqual(obs, cal) && (!nativeBaseline || nativeEntrySignature(obs.abyssProjection)===nativeEntrySignature(cal.abyssProjection))) {
           // Convergent edit: both sides arrived at the same value, nothing to do.
           // Baseline catches up on the next successful sync.
           if(projectionChanged)toCalDAV.push({type:'update',task:obs,previousVersion:base});

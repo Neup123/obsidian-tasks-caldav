@@ -10,7 +10,8 @@ export interface CalendarObject {
 
 import ICAL from 'ical.js';
 import { planStatusWrite, statusFromVTODO, encodeAbyssSymbol, decodeAbyssSymbol } from './statusPlan';
-import type { AbyssWireProperty } from '../tasks/abyssProjection';
+import { projectionSignature, type AbyssWireProperty } from '../tasks/abyssProjection';
+import { nativeEntries } from '../tasks/abyssInbound';
 import { CommonTask } from '../sync/types';
 import { extractInlineTags, stripInlineTags } from '../utils/inlineTags';
 
@@ -111,7 +112,7 @@ export class VTODOMapper {
     }
 
     this.applyStatus(vtodo, task.status, isUpdate);
-    this.applyProjection(vtodo,task.abyssProjection);
+    this.applyProjection(vtodo,task.abyssProjection,task.managedProjectionBefore);
     if (task.abyssStatusSymbol !== undefined) this.setOrRemove(vtodo, 'x-obsidian-status-symbol', encodeAbyssSymbol(task.abyssStatusSymbol));
     // DUE and DTSTART carry the plugin's date-only values; DTSTART is the
     // scheduled date (⏳) that CalDAV clients plan by. The start date (🛫) has
@@ -210,12 +211,25 @@ export class VTODOMapper {
   }
 
   private projectionNames = ['comment','link','attach','refid','x-obsidian-time-entry','x-obsidian-tracked-ms','x-obsidian-project'];
-  private applyProjection(vtodo: ICAL.Component, values?: AbyssWireProperty[]): void {
+  private projectionValue(name:string,p:ICAL.Property):AbyssWireProperty {
+    return {name,type:name==='link'||name==='attach'?'uri':'text',value:String(p.getFirstValue()),...(p.getParameter('x-obsidian-timestamp')?{timestamp:String(p.getParameter('x-obsidian-timestamp'))}:{})};
+  }
+  private applyProjection(vtodo: ICAL.Component, values?: AbyssWireProperty[], baseline?: AbyssWireProperty[]): void {
     if(values===undefined)return;
+    // Unmarked native values are adopted only after a successful baseline.
+    // Unknown or unrelated foreign values/parameters remain untouched.
+    const remaining=values.slice();
+    const previous=nativeEntries(baseline);
     for(const name of this.projectionNames) for(const prop of vtodo.getAllProperties(name)) {
-      if(prop.getParameter('x-obsidian-managed')==='TRUE')vtodo.removeProperty(prop);
+      if(prop.getParameter('x-obsidian-managed')==='TRUE'){vtodo.removeProperty(prop);continue;}
+      const value=this.projectionValue(name,prop);
+      const signature=projectionSignature([value]);
+      const desired=remaining.findIndex(p=>projectionSignature([p])===signature);
+      if(desired>=0){remaining.splice(desired,1);continue;}
+      const owned=previous.findIndex(p=>projectionSignature([p])===signature);
+      if(owned>=0){previous.splice(owned,1);vtodo.removeProperty(prop);}
     }
-    for(const value of values) {
+    for(const value of remaining) {
       if(!this.projectionNames.includes(value.name))continue;
       const params:Record<string,string>={'x-obsidian-managed':'TRUE'};
       if(value.timestamp)params['x-obsidian-timestamp']=value.timestamp;
@@ -223,7 +237,7 @@ export class VTODOMapper {
     }
   }
   private readProjection(vtodo: ICAL.Component): AbyssWireProperty[] {
-    return this.projectionNames.flatMap(name=>vtodo.getAllProperties(name).filter(p=>p.getParameter('x-obsidian-managed')==='TRUE').map(p=>({name,type:(name==='link'||name==='attach'?'uri':'text'),value:String(p.getFirstValue()),...(p.getParameter('x-obsidian-timestamp')?{timestamp:String(p.getParameter('x-obsidian-timestamp'))}:{})})));
+    return this.projectionNames.flatMap(name=>vtodo.getAllProperties(name).filter(p=>name==='comment'||name==='x-obsidian-time-entry'||p.getParameter('x-obsidian-managed')==='TRUE').map(p=>this.projectionValue(name,p)));
   }
 
   private setOrRemove(vtodo: ICAL.Component, name: string, value: string): void {
