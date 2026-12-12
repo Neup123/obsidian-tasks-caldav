@@ -1,0 +1,5 @@
+# Ready-to-open CalDAV demo vault
+
+Download [CalDAV-Demo-Vault.zip](CalDAV-Demo-Vault.zip), extract, and open the enclosed `CalDAV Demo Vault` folder in Obsidian 1.11.5 or newer. Open `00 START HERE.md`. The archive includes hidden `.obsidian` settings, fork candidate `69aaadc`, and genuine Abyss Tasks 2.4.0 release files plus both MIT licenses. 74 synthetic task lines and 28 manual acceptance scenarios. No credentials or existing calendar are included: connect an empty test calendar only. The uncompressed source notes in this repository are for review; use the ZIP for both installed plugin binaries.
+
+ZIP verified in isolated Coolify build and post-build repack, Python zipfile integrity test passed, Git blob SHA `54b0620d5f6c524ac6d4c55de523eaf2275394fa`, archive SHA-256 in SHA256SUMS. No new interactive Obsidian or Tasks.org run was performed on this particular demo vault. The product candidate was previously tested separately; the demo is the manual acceptance fixture. Artifact-only branch; do not merge.
