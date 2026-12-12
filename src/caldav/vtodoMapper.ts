@@ -223,7 +223,7 @@ export class VTODOMapper {
     }
   }
   private readProjection(vtodo: ICAL.Component): AbyssWireProperty[] {
-    return this.projectionNames.flatMap(name=>vtodo.getAllProperties(name).filter(p=>p.getParameter('x-obsidian-managed')==='TRUE').map(p=>({name,type:(name==='link'||name==='attach'?'uri':'text') as 'uri'|'text',value:String(p.getFirstValue()),...(p.getParameter('x-obsidian-timestamp')?{timestamp:String(p.getParameter('x-obsidian-timestamp'))}:{})})));
+    return this.projectionNames.flatMap(name=>vtodo.getAllProperties(name).filter(p=>p.getParameter('x-obsidian-managed')==='TRUE').map(p=>({name,type:(name==='link'||name==='attach'?'uri':'text'),value:String(p.getFirstValue()),...(p.getParameter('x-obsidian-timestamp')?{timestamp:String(p.getParameter('x-obsidian-timestamp'))}:{})})));
   }
 
   private setOrRemove(vtodo: ICAL.Component, name: string, value: string): void {
