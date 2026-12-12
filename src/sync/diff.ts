@@ -1,4 +1,5 @@
 import { CommonTask, Changeset, SyncChange, Conflict, ConflictStrategy } from './types';
+import { projectionSignature } from '../tasks/abyssProjection';
 import { dependencySetsEqual } from './dependencies';
 import { detectRecurrenceCompletion } from '../caldav/recurrenceDetector';
 
@@ -101,11 +102,13 @@ export function diff(
       // Task exists in all three — check for changes
       const obsChanged = !tasksEqual(obs, base);
       const calChanged = !tasksEqual(cal, base);
+      const projectionChanged=obs.abyssProjection!==undefined && projectionSignature(obs.abyssProjection)!==projectionSignature(cal.abyssProjection);
 
       if (obsChanged && calChanged) {
         if (tasksEqual(obs, cal)) {
           // Convergent edit: both sides arrived at the same value, nothing to do.
           // Baseline catches up on the next successful sync.
+          if(projectionChanged)toCalDAV.push({type:'update',task:obs,previousVersion:base});
           continue;
         }
         // Conflict: both sides modified
@@ -125,6 +128,7 @@ export function diff(
       } else if (calChanged) {
         toObsidian.push({ type: resolveChangeType(cal, base), task: cal, previousVersion: base });
       }
+      else if(projectionChanged) toCalDAV.push({type:'update',task:obs,previousVersion:base});
       // Neither changed — no-op
 
     } else if (obs && !cal && !base) {

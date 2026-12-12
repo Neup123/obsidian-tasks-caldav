@@ -1,3 +1,5 @@
+import type { AbyssWireProperty } from '../tasks/abyssProjection';
+
 export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED';
 export type TaskPriority = 'none' | 'lowest' | 'low' | 'medium' | 'high' | 'highest';
 
@@ -35,6 +37,8 @@ export interface CommonTask {
   recurrenceWhenDone?: boolean;
   completionPolicy?: 'keep' | 'delete' | null;
   completionPolicyExplicit?: boolean;
+  /** Outbound native Abyss metadata, never used to overwrite a local task. */
+  abyssProjection?: AbyssWireProperty[];
   body: string;                 // multi-line body text, '' = no body
   // Outbound-only: set by ObsidianAdapter when includeObsidianLink is enabled.
   // Never populated on inbound, and must not participate in diff equality.

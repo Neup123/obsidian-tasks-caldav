@@ -10,6 +10,7 @@ export interface CalendarObject {
 
 import ICAL from 'ical.js';
 import { planStatusWrite, statusFromVTODO, encodeAbyssSymbol, decodeAbyssSymbol } from './statusPlan';
+import type { AbyssWireProperty } from '../tasks/abyssProjection';
 import { CommonTask } from '../sync/types';
 import { extractInlineTags, stripInlineTags } from '../utils/inlineTags';
 
@@ -110,6 +111,7 @@ export class VTODOMapper {
     }
 
     this.applyStatus(vtodo, task.status, isUpdate);
+    this.applyProjection(vtodo,task.abyssProjection);
     if (task.abyssStatusSymbol !== undefined) this.setOrRemove(vtodo, 'x-obsidian-status-symbol', encodeAbyssSymbol(task.abyssStatusSymbol));
     // DUE and DTSTART carry the plugin's date-only values; DTSTART is the
     // scheduled date (⏳) that CalDAV clients plan by. The start date (🛫) has
@@ -205,6 +207,23 @@ export class VTODOMapper {
     const parent = vtodo.getAllProperties('related-to').find(p => this.isParentRelation(p));
     const value = parent?.getFirstValue();
     return typeof value === 'string' && value ? value : undefined;
+  }
+
+  private projectionNames = ['comment','link','attach','refid','x-obsidian-time-entry','x-obsidian-tracked-ms','x-obsidian-project'];
+  private applyProjection(vtodo: ICAL.Component, values?: AbyssWireProperty[]): void {
+    if(values===undefined)return;
+    for(const name of this.projectionNames) for(const prop of vtodo.getAllProperties(name)) {
+      if(prop.getParameter('x-obsidian-managed')==='TRUE')vtodo.removeProperty(prop);
+    }
+    for(const value of values) {
+      if(!this.projectionNames.includes(value.name))continue;
+      const params:Record<string,string>={'x-obsidian-managed':'TRUE'};
+      if(value.timestamp)params['x-obsidian-timestamp']=value.timestamp;
+      vtodo.addProperty(new ICAL.Property([value.name,params,value.type,value.value],vtodo));
+    }
+  }
+  private readProjection(vtodo: ICAL.Component): AbyssWireProperty[] {
+    return this.projectionNames.flatMap(name=>vtodo.getAllProperties(name).filter(p=>p.getParameter('x-obsidian-managed')==='TRUE').map(p=>({name,type:(name==='link'||name==='attach'?'uri':'text') as 'uri'|'text',value:String(p.getFirstValue()),...(p.getParameter('x-obsidian-timestamp')?{timestamp:String(p.getParameter('x-obsidian-timestamp'))}:{})})));
   }
 
   private setOrRemove(vtodo: ICAL.Component, name: string, value: string): void {
@@ -322,7 +341,7 @@ export class VTODOMapper {
       recurrenceRule: this.extractRecurrence(component),
       tags: this.dedupeTags([...this.extractCategories(component), ...extractInlineTags(summary)]),
       body: this.stripObsidianLinks(this.stringValue(component, 'description')),
-      ...(this.extendedFields ? { ...this.readExtendedFields(component), recurrenceWhenDone: this.stringValue(component,'x-obsidian-recurrence-when-done') === 'TRUE', completionPolicy: this.readCompletionPolicy(component), completionPolicyExplicit: this.stringValue(component,'x-obsidian-on-completion-explicit') === 'TRUE', dependencyUids: this.extractDependencies(component), caldavDependencyIds: this.extractDependencies(component), abyssStatusSymbol: decodeAbyssSymbol(this.stringValue(component, 'x-obsidian-status-symbol')), abyssStartDate: this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.extractDate(component, 'dtstart') : null, createdDate: this.localDateFromInstant(this.extractDateTime(component, 'created')), cancelledDate: this.readDateExtension(component, 'x-obsidian-cancelled-date') } : {}),
+      ...(this.extendedFields ? { abyssProjection:this.readProjection(component), ...this.readExtendedFields(component), recurrenceWhenDone: this.stringValue(component,'x-obsidian-recurrence-when-done') === 'TRUE', completionPolicy: this.readCompletionPolicy(component), completionPolicyExplicit: this.stringValue(component,'x-obsidian-on-completion-explicit') === 'TRUE', dependencyUids: this.extractDependencies(component), caldavDependencyIds: this.extractDependencies(component), abyssStatusSymbol: decodeAbyssSymbol(this.stringValue(component, 'x-obsidian-status-symbol')), abyssStartDate: this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.extractDate(component, 'dtstart') : null, createdDate: this.localDateFromInstant(this.extractDateTime(component, 'created')), cancelledDate: this.readDateExtension(component, 'x-obsidian-cancelled-date') } : {}),
       ...(parentUid ? { parentUid } : {}),
     };
   }

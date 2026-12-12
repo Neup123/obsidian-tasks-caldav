@@ -8,6 +8,7 @@ import { ObsidianMapper } from "../tasks/obsidianMapper";
 import { planParentChange } from "./parentPlan";
 import { assertAcyclicDependencies, uniqueDependencies, mergeAuthoredDependencies } from './dependencies';
 import { cleanTitle, cleanNotes, preserveAuthoredText, NotesCleaning } from "../utils/outboundText";
+import { externalLinkProperties, projectionSignature } from '../tasks/abyssProjection';
 import { generateTaskId } from "../utils/taskIdGenerator";
 import { stripTagIdentifier } from "../utils/tagIdentifier";
 
@@ -113,6 +114,11 @@ export class ObsidianAdapter {
 			this.tasksById.set(taskId, task);
 			const common = this.mapper.toCommonTask(task, taskId, body);
 			this.authoredText.set(taskId, {title: common.title, body: common.body});
+			if(common.abyssProjection !== undefined) {
+				const props=[...common.abyssProjection,...externalLinkProperties(common.body)];
+				const seen=new Set<string>();
+				common.abyssProjection=props.filter(p=>{if(p.name!=='link'&&p.name!=='attach')return true;const k=projectionSignature([p]);if(seen.has(k))return false;seen.add(k);return true;});
+			}
 			common.title = cleanTitle(common.title) || "Untitled Task";
 			common.body = cleanNotes(common.body, this.settings.notesCleaning);
 
@@ -243,10 +249,11 @@ export class ObsidianAdapter {
 							format,
 							globalFilter,
 						);
-						await this.wrapper.updateTaskInVault(
-							writeTarget,
-							markdown,
-						);
+						if(existingTask.abyssProjection !== undefined) {
+							const authored=this.authoredText.get(change.task.uid);
+							const bodyChanged=!authored || cleanNotes(authored.body,this.settings.notesCleaning)!==change.task.body;
+							await this.wrapper.updateTaskInVault(writeTarget,markdown,true,bodyChanged);
+						} else await this.wrapper.updateTaskInVault(writeTarget,markdown);
 						break;
 					}
 

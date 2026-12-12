@@ -36,6 +36,7 @@ export class ObsidianMapper {
       tags: this.cleanTags(task.tags || []),
       recurrenceRule: task.recurrence ? this.extractRecurrenceRule(task.recurrence) : '',
       body,
+      ...(task.abyssProjection !== undefined ? {abyssProjection: task.abyssProjection} : {}),
       ...(task.abyssSource ? { abyssStartDate: this.formatDate(task.startDate), createdDate: this.formatDate(task.createdDate), cancelledDate: this.formatDate(task.cancelledDate), timeOfDay: task.timeOfDay ?? null, durationMinutes: task.durationMinutes ?? null, statusSymbol: task.status.configuration.symbol, abyssStatusSymbol: task.status.configuration.symbol, recurrenceWhenDone: /\s+when\s+done\s*$/i.test(task.recurrence?.toText() ?? ''), completionPolicy: task.completionPolicy ?? null, completionPolicyExplicit: task.completionPolicyExplicit ?? false } : {}),
       ...(task.dependsOn?.length ? { dependsOn: [...task.dependsOn] } : {}),
     };

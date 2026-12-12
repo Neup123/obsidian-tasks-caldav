@@ -1,6 +1,7 @@
 import { App, TFile } from 'obsidian';
 import { chooseTaskSource, TaskSource } from './taskSource';
 import { AbyssTaskSource, isAbyssProvider } from './abyssTaskSource';
+import type { AbyssWireProperty } from './abyssProjection';
 import type { TaskStatus } from '../sync/types';
 import { stampTaskIdInLine } from '../utils/taskIdGenerator';
 
@@ -44,6 +45,8 @@ function locateTask(lines: string[], task: TaskReference): number {
  */
 export interface ObsidianTask {
     abyssSource?: boolean;
+    abyssProjection?: AbyssWireProperty[];
+    abyssDescription?: string;
     timeOfDay?: string | null;
     durationMinutes?: number | null;
     completionPolicy?: 'keep' | 'delete' | null;
@@ -112,7 +115,7 @@ export class ObsidianTasksWrapper {
 
     async applyAbyssStatus(task: ObsidianTask, status: TaskStatus, completion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string; originalState?: 'retained'|'removed'}> {
         if (!this.abyss) throw new Error('Abyss source is not active');
-        return this.abyss.setStatus(task, status, completion, preferred);
+        return preferred === undefined ? this.abyss.setStatus(task, status, completion) : this.abyss.setStatus(task, status, completion, preferred);
     }
 
     async getAbyssStatusSymbol(status: TaskStatus, preferred?: string | null): Promise<string | undefined> {
@@ -279,7 +282,7 @@ export class ObsidianTasksWrapper {
     /**
      * Update a task's content in the vault
      */
-    async updateTaskInVault(task: ObsidianTask, newContent: string): Promise<void> {
+    async updateTaskInVault(task: ObsidianTask, newContent: string, preserveAbyssDetails = false, replaceAbyssDescription = false): Promise<void> {
         const filePath = task.taskLocation.path;
 
         // Get the file
@@ -301,6 +304,22 @@ export class ObsidianTasksWrapper {
         }
 
         const originalIndent = indentation(lines[taskIndex]);
+
+        if (preserveAbyssDetails) {
+            const header = newContent.split('\n')[0];
+            lines[taskIndex] = originalIndent + header.trimStart();
+            if (replaceAbyssDescription) {
+                // Only replace the native direct description rows, never comments, sessions or nested tasks.
+                const end = subtreeEnd(lines,taskIndex);
+                const directIndent = Math.min(...lines.slice(taskIndex+1,end).filter(l=>l.trim()).map(indentWidth));
+                for(let i=end-1;i>taskIndex;i--) if(indentWidth(lines[i])===directIndent && /^\s*- >(?: |$)/.test(lines[i])) lines.splice(i,1);
+                const indent = originalIndent + '    ';
+                const body = newContent.split('\n').slice(1).map(l=>l.trimStart().replace(/^- /,''));
+                lines.splice(taskIndex+1,0,...body.map(l=>indent+'- > '+l));
+            }
+            await this.app.vault.modify(file,lines.join('\n'));
+            return;
+        }
 
         let noteLineCount = 0;
         for (let i = taskIndex + 1; i < lines.length; i++) {
@@ -563,7 +582,7 @@ export class ObsidianTasksWrapper {
                     }
                     result.push({
                         task,
-                        body: this.extractBodyFromFile(content, line),
+                        body: task.abyssDescription ?? this.extractBodyFromFile(content, line),
                         ...(parentTask ? { parentTask } : {}),
                     });
                 }

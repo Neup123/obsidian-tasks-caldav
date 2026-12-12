@@ -80,7 +80,7 @@ export class CalDAVAdapter {
       task.dependencyUids = ids.map(id=>idMapping.caldavUidToTaskId[id] ?? id);
       // A dependency-only remote record uses the existing first-eligible-ID
       // hierarchy convention in the vault, without requiring a server PARENT.
-      if (!task.caldavParentId && ids.length) task.parentUid = task.dependencyUids[0];
+      if (!task.caldavParentId) task.parentUid = task.dependencyUids[0];
     }
     assertAcyclicDependencies(graph);
   }

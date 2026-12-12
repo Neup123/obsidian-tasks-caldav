@@ -1,3 +1,4 @@
+import { projectProperties, externalLinkProperties, type AbyssComment, type AbyssSession, type AbyssProject } from './abyssProjection';
 import type { ObsidianTask } from './obsidianTasksWrapper';
 import { dependencyIds, validTime, validDuration } from './taskSource';
 import type { TaskStatus } from '../sync/types';
@@ -39,7 +40,9 @@ export interface AbyssClient {
   ready(): Promise<Result<Observation>>;
   subscribe(listener: (event: Event) => void): Result<() => void>;
   dispose(): void;
+  projects?: {resolve(query:{path:string}): Promise<Result<({type:'found';project:AbyssProject}|{type:'not-found'}) & {observation:Observation}>>};
   tasks: {
+    tree?(query:{target:string;expectedRevision:string;limit:number;cursor?:string}): Promise<Result<Observation & {tree:{target:string;revision:string;description?:string;comments:readonly (AbyssComment & {target:string})[];timeEntries:readonly (AbyssSession & {target:string})[];commentCount:number;timeEntryCount:number};nextCursor?:string}>>;
     list(query: {limit: number; cursor?: string}): Promise<Result<Observation & {items: readonly AbyssTask[]; nextCursor?: string}>>;
     get(target: string): Promise<Result<AbyssTask>>;
     resolve(selector: Selector): Promise<Result<{type: 'found'; task: AbyssTask} | {type: 'not-found'|'ambiguous'}>>;
@@ -127,8 +130,52 @@ export class AbyssTaskSource {
             if (cursor) seen.add(cursor);
           } while (cursor);
           if (stale || !basis || latest?.lifecycle !== 'ready' || !sameObservation(basis, latest)) continue;
-          const tasks = await Promise.all(snapshots.map(async snapshot =>
-            mapAbyssTask(snapshot, await this.readLine(snapshot.source.path, snapshot.source.line))));
+          const tasks: ObsidianTask[] = [];
+          const projects = new Map<string,{id:string;data:unknown}|null>();
+          for (const snapshot of snapshots) {
+            const task = mapAbyssTask(snapshot, await this.readLine(snapshot.source.path, snapshot.source.line));
+            if (client.tasks.tree) {
+              const comments = new Map<string,AbyssComment>();
+              const sessions = new Map<string,AbyssSession>();
+              const seenCursors = new Set<string>();
+              let treeCursor: string | undefined;
+              let description: string | undefined;
+              let commentCount=0, timeEntryCount=0;
+              do {
+                const result=await client.tasks.tree({target:snapshot.target,expectedRevision:snapshot.revision,limit:Math.min(200,client.info.limits.maxPageSize),...(treeCursor?{cursor:treeCursor}:{})});
+                if (!result.ok && ['STALE_CURSOR','INCOMPLETE_READ','STALE_REVISION'].includes(result.error.code)) {stale=true;break;}
+                const page=unwrap(result);
+                if (!sameObservation(basis,page) || page.tree.target!==snapshot.target || page.tree.revision!==snapshot.revision) {stale=true;break;}
+                description=page.tree.description;
+                commentCount=page.tree.commentCount;timeEntryCount=page.tree.timeEntryCount;
+                for(const comment of page.tree.comments) comments.set(comment.target,comment);
+                for(const session of page.tree.timeEntries) sessions.set(session.target,session);
+                treeCursor=page.nextCursor;
+                if(treeCursor && seenCursors.has(treeCursor)) throw new Error('Abyss tree repeated cursor');
+                if(treeCursor)seenCursors.add(treeCursor);
+              } while(treeCursor);
+              if(stale)break;
+              if(comments.size!==commentCount || sessions.size!==timeEntryCount) throw new Error('Abyss tree incomplete; refusing partial metadata');
+              const path=snapshot.source.path;
+              if(client.projects && !projects.has(path)) {
+                const result=unwrap(await client.projects.resolve({path}));
+                if(!sameObservation(basis,result.observation)){stale=true;break;}
+                if(result.type==='found') {
+                  const p=result.project;
+                  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(p.path));
+                  const id='urn:obsidian-project:'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+                  projects.set(path,{id,data:{name:p.name,status:p.status,tags:[...p.tags],fields:p.fields.filter(f=>f.state==='value').map(f=>({id:f.fieldId,value:f.value}))}});
+                } else projects.set(path,null);
+              }
+              task.abyssProjection=projectProperties([...comments.values()],[...sessions.values()],projects.get(path));
+              // Native description is distinct from timestamped comments and time logs.
+              // Plain historical bullet notes retain the legacy DESCRIPTION behavior.
+              task.abyssDescription=description ?? ([...comments.values()].some(c=>c.timestamp)||sessions.size ? '' : undefined);
+              task.abyssProjection.push(...externalLinkProperties([snapshot.markdownTitle,description??'',...[...comments.values()].map(c=>c.text)].join('\n')));
+            }
+            tasks.push(task);
+          }
+          if(stale)continue;
           if (latest?.lifecycle !== 'ready' || !sameObservation(basis, latest)) continue;
           const assembled = await assemble(tasks);
           if (latest?.lifecycle === 'ready' && sameObservation(basis, latest)) return assembled;

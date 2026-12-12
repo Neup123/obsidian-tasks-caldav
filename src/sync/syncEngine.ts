@@ -379,6 +379,7 @@ export class SyncEngine {
 		delete copy.dependsOn;
 		delete copy.caldavDependencyIds;
 		delete copy.managedDependencyIds;
+		delete copy.abyssProjection;
 		return copy;
 	}
 
