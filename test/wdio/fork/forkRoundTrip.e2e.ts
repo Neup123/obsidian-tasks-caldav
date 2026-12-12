@@ -181,4 +181,38 @@ describe('Fork acceptance with '+(abyss?'Abyss 2.4.0':'Tasks'), function () {
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
   });
+
+  it('exports native comment, tracked session and reference metadata without losing it on remote edit', async function () {
+    if(!abyss) this.skip();
+    const title='Fork rich metadata check';
+    await browser.executeObsidian(async ({app},name)=>{
+      await app.vault.create('Rich.md',[
+        '- [ ] '+name+' [reference](https://example.org/ref) #sync',
+        '    - > Native description',
+        '    - 2026-12-12: Native comment',
+        '    - 2026-12-12T09:00:00Z → 2026-12-12T10:00:00Z session'
+      ].join('\n'));
+    },title);
+    await waitForProvider(title);
+    await syncNow();
+    const rows=await serverTasks(calendarName);
+    const row=rows.find(x=>String(x.todo.getFirstPropertyValue('summary')).includes(title));
+    expect(row).toBeTruthy();
+    expect(String(row!.todo.getFirstPropertyValue('description'))).toContain('Native description');
+    expect(row!.todo.getAllProperties('comment').map(p=>p.getFirstValue())).toContain('Native comment');
+    expect(row!.todo.getFirstPropertyValue('x-obsidian-tracked-ms')).toBe('3600000');
+    expect(row!.todo.getAllProperties('link').map(p=>p.getFirstValue())).toContain('https://example.org/ref');
+    row!.todo.updatePropertyWithValue('description','Updated native description');
+    await putVtodo(calendarName,String(row!.todo.getFirstPropertyValue('uid')),row!.root.toString());
+    await syncNow();
+    const written=await browser.executeObsidian(async ({app})=>app.vault.read(app.vault.getAbstractFileByPath('Rich.md') as any));
+    expect(written).toContain('Updated native description');
+    expect(written).toContain('Native comment');
+    expect(written).toContain('2026-12-12T09:00:00Z');
+    expect(written).toContain('2026-12-12T10:00:00Z');
+    await syncNow();
+    const finalRows=(await serverTasks(calendarName)).filter(x=>String(x.todo.getFirstPropertyValue('summary')).includes(title));
+    expect(finalRows).toHaveLength(1);
+    expect(finalRows[0].todo.getFirstPropertyValue('x-obsidian-tracked-ms')).toBe('3600000');
+  });
 });
