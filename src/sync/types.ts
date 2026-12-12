@@ -42,6 +42,12 @@ export interface CommonTask {
   caldavParentId?: string;
   // Local-only dependency metadata, retained when rewriting vault markdown.
   dependsOn?: string[];
+  /** All eligible Abyss prerequisites, separate from the legacy single parent. */
+  dependencyUids?: string[];
+  /** Raw server dependency identities, resolved after allocation; not persisted. */
+  caldavDependencyIds?: string[];
+  /** Server identities this write is permitted to manage; not persisted. */
+  managedDependencyIds?: string[];
 }
 
 export interface SyncChange {

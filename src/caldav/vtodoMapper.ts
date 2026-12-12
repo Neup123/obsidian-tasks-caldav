@@ -151,6 +151,32 @@ export class VTODOMapper {
     this.applyRecurrence(vtodo, task.recurrenceRule);
     this.applyCategories(vtodo, task.tags);
     this.applyParent(vtodo, task.parentUid);
+    this.applyDependencies(vtodo, task.dependencyUids, task.managedDependencyIds);
+  }
+
+  private isDependency(property: ICAL.Property): boolean {
+    return String(property.getParameter('reltype')).toUpperCase() === 'DEPENDS-ON' && property.type !== 'uri';
+  }
+
+  private extractDependencies(vtodo: ICAL.Component): string[] {
+    return [...new Set(vtodo.getAllProperties('related-to').filter(p=>this.isDependency(p)).map(p=>p.getFirstValue()).filter((value): value is string=>typeof value==='string' && !!value))];
+  }
+
+  private applyDependencies(vtodo: ICAL.Component, ids?: string[], managed?: string[]): void {
+    if (ids === undefined) return;
+    const known = new Set([...(managed ?? []), ...ids]);
+    for (const property of vtodo.getAllProperties('related-to')) {
+      if (!this.isDependency(property)) continue;
+      const value = property.getFirstValue();
+      if ((typeof value === 'string' && known.has(value)) || property.getParameter('x-obsidian-managed') === 'TRUE') vtodo.removeProperty(property);
+    }
+    for (const id of new Set(ids)) {
+      const property = new ICAL.Property('related-to',vtodo);
+      property.setParameter('reltype','DEPENDS-ON');
+      property.setParameter('x-obsidian-managed','TRUE');
+      property.setValue(id);
+      vtodo.addProperty(property);
+    }
   }
 
   /** Undefined leaves a foreign parent untouched; null explicitly detaches. */
@@ -293,7 +319,7 @@ export class VTODOMapper {
       recurrenceRule: this.extractRecurrence(component),
       tags: this.dedupeTags([...this.extractCategories(component), ...extractInlineTags(summary)]),
       body: this.stripObsidianLinks(this.stringValue(component, 'description')),
-      ...(this.extendedFields ? { ...this.readExtendedFields(component), abyssStatusSymbol: decodeAbyssSymbol(this.stringValue(component, 'x-obsidian-status-symbol')), abyssStartDate: this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.extractDate(component, 'dtstart') : null, createdDate: this.localDateFromInstant(this.extractDateTime(component, 'created')), cancelledDate: this.readDateExtension(component, 'x-obsidian-cancelled-date') } : {}),
+      ...(this.extendedFields ? { ...this.readExtendedFields(component), dependencyUids: this.extractDependencies(component), caldavDependencyIds: this.extractDependencies(component), abyssStatusSymbol: decodeAbyssSymbol(this.stringValue(component, 'x-obsidian-status-symbol')), abyssStartDate: this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.extractDate(component, 'dtstart') : null, createdDate: this.localDateFromInstant(this.extractDateTime(component, 'created')), cancelledDate: this.readDateExtension(component, 'x-obsidian-cancelled-date') } : {}),
       ...(parentUid ? { parentUid } : {}),
     };
   }

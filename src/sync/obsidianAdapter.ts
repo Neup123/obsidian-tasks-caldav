@@ -6,6 +6,7 @@ import {
 } from "../tasks/obsidianTasksWrapper";
 import { ObsidianMapper } from "../tasks/obsidianMapper";
 import { planParentChange } from "./parentPlan";
+import { assertAcyclicDependencies, uniqueDependencies, mergeAuthoredDependencies } from './dependencies';
 import { cleanTitle, cleanNotes, preserveAuthoredText, NotesCleaning } from "../utils/outboundText";
 import { generateTaskId } from "../utils/taskIdGenerator";
 import { stripTagIdentifier } from "../utils/tagIdentifier";
@@ -126,6 +127,11 @@ export class ObsidianAdapter {
 		}
 
 		const known = new Set(tasks.map(task => task.uid));
+		for (const common of tasks) {
+			const source = this.tasksById.get(common.uid);
+			if (source?.abyssSource) common.dependencyUids = uniqueDependencies(source.dependsOn ?? [], common.uid, known);
+		}
+		assertAcyclicDependencies(new Map(tasks.filter(task=>task.dependencyUids !== undefined).map(task=>[task.uid,task.dependencyUids ?? []])));
 		for (const { task, parentTask } of inputs) {
 			const id = ids.get(task)!;
 			const structural = parentTask ? ids.get(parentTask) : undefined;
@@ -180,7 +186,7 @@ export class ObsidianAdapter {
 						const payload = {
 							...change.task,
 							...(symbol !== undefined ? {statusSymbol: symbol} : {}),
-							...(!parent && change.task.parentUid ? {dependsOn: [change.task.parentUid]} : {}),
+							...(change.task.dependencyUids !== undefined ? {dependsOn: mergeAuthoredDependencies([],change.task.dependencyUids,new Set([...references.keys(),...changes.map(item=>item.task.uid)]),change.task.parentUid ?? null,!parent)} : !parent && change.task.parentUid ? {dependsOn: [change.task.parentUid]} : {}),
 						};
 						const markdown = this.mapper.toMarkdown(
 							payload,
@@ -228,7 +234,7 @@ export class ObsidianAdapter {
 							dependencies: existingTask.dependsOn ?? [],
 							known,
 						});
-						const dependsOn = plan.dependencies;
+						const dependsOn = change.task.dependencyUids === undefined ? plan.dependencies : mergeAuthoredDependencies(plan.dependencies,change.task.dependencyUids,new Set([...known,...changes.map(item=>item.task.uid)]),nextParent,!!nextParent && (!parent || plan.dependencies.includes(nextParent)));
 						if (plan.move === 'detach') await this.wrapper.reparentTaskInVault(writeTarget, null);
 						if (plan.move === 'nest' && parent) await this.wrapper.reparentTaskInVault(writeTarget, parent);
 						const markdown = this.mapper.toMarkdown(

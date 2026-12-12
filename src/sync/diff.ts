@@ -1,4 +1,5 @@
 import { CommonTask, Changeset, SyncChange, Conflict, ConflictStrategy } from './types';
+import { dependencySetsEqual } from './dependencies';
 import { detectRecurrenceCompletion } from '../caldav/recurrenceDetector';
 
 /**
@@ -23,6 +24,7 @@ export function tasksEqual(a: CommonTask, b: CommonTask): boolean {
     a.recurrenceRule === b.recurrenceRule &&
     a.body === b.body &&
     (a.parentUid ?? null) === (b.parentUid ?? null) &&
+    dependencySetsEqual(a.dependencyUids,b.dependencyUids) &&
     a.tags.length === b.tags.length &&
     a.tags.every((tag, i) => tag === b.tags[i])
   );

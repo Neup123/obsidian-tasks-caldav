@@ -99,6 +99,7 @@ export class SyncEngine {
 
 			this.completePulledIdentities(applicable, idMapping);
 			this.healUnmappedVaultMatches(caldavTasks, obsidianTasks, idMapping);
+			this.caldavAdapter.resolveDependencyUids?.(caldavTasks,idMapping);
 			for (const task of caldavTasks) {
 				if (task.caldavParentId) task.parentUid = idMapping.caldavUidToTaskId[task.caldavParentId] ?? task.caldavParentId;
 			}
@@ -376,6 +377,8 @@ export class SyncEngine {
 		delete copy.caldavId;
 		delete copy.caldavParentId;
 		delete copy.dependsOn;
+		delete copy.caldavDependencyIds;
+		delete copy.managedDependencyIds;
 		return copy;
 	}
 

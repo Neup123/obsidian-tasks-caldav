@@ -1,5 +1,6 @@
 import type { ObsidianLinkFormat } from '../utils/obsidianDescriptionLink';
 import { CommonTask, SyncChange } from './types';
+import { assertAcyclicDependencies, uniqueDependencies } from './dependencies';
 import { VTODOMapper, CalendarObject } from '../caldav/vtodoMapper';
 import { CalDAVClient } from '../caldav/calDAVClientDirect';
 import { IdMapping } from '../types';
@@ -34,6 +35,7 @@ export class CalDAVAdapter {
     const vtodos = await this.client.fetchVTODOs();
     const allTasks = this.normalize(vtodos, idMapping);
     const filtered = this.filterByCategory(allTasks);
+    this.resolveDependencyUids(filtered,idMapping);
     return filtered.map((t) => ({
       ...t,
       tags: stripTagIdentifier(t.tags, this.caldavCategory),
@@ -62,7 +64,25 @@ export class CalDAVAdapter {
       tasks.push(task);
     }
 
+    this.resolveDependencyUids(tasks,idMapping);
     return tasks;
+  }
+
+  /** Resolve only eligible same-calendar server identities; keep foreign wire references unmanaged. */
+  resolveDependencyUids(tasks: CommonTask[], idMapping: IdMapping): void {
+    const known = new Set(tasks.map(task=>task.caldavId ?? '').filter(Boolean));
+    const graph = new Map<string,string[]>();
+    for (const task of tasks) {
+      if (task.caldavDependencyIds === undefined) continue;
+      const self = task.caldavId ?? '';
+      const ids = uniqueDependencies(task.caldavDependencyIds,self,known);
+      graph.set(self,ids);
+      task.dependencyUids = ids.map(id=>idMapping.caldavUidToTaskId[id] ?? id);
+      // A dependency-only remote record uses the existing first-eligible-ID
+      // hierarchy convention in the vault, without requiring a server PARENT.
+      if (!task.caldavParentId && ids.length) task.parentUid = task.dependencyUids[0];
+    }
+    assertAcyclicDependencies(graph);
   }
 
   /**
@@ -112,7 +132,8 @@ export class CalDAVAdapter {
     for (const change of changes) {
       const caldavUID = this.resolveCaldavUid(change.task.uid, idMapping);
       const parentUid = change.task.parentUid;
-      const task = { ...change.task, parentUid: parentUid ? this.resolveCaldavUid(parentUid, idMapping) : parentUid };
+      const task = { ...change.task, parentUid: parentUid ? this.resolveCaldavUid(parentUid, idMapping) : parentUid,
+        ...(change.task.dependencyUids !== undefined ? {dependencyUids: change.task.dependencyUids.map(id=>this.resolveCaldavUid(id,idMapping)), managedDependencyIds: [...Object.values(idMapping.taskIdToCaldavUid),...changes.filter(item=>item.type==='create').map(item=>this.resolveCaldavUid(item.task.uid,idMapping))]} : {}) };
 
       switch (change.type) {
         case 'create': {
