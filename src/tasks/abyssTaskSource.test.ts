@@ -294,3 +294,32 @@ describe('project metadata sharing', () => {
     await expect(f.source.list()).rejects.toThrow('refusing incomplete sync');
   });
 });
+
+
+describe('native project index and recurring identity recovery',()=>{
+  it('only resolves a project listed for the task path, including later pages',async()=>{
+    const f=fixture();
+    f.client.tasks.tree=()=>Promise.resolve(success({...observation,tree:{target:task.target,revision:task.revision,comments:[],timeEntries:[],commentCount:0,timeEntryCount:0}}));
+    const resolve=jest.fn().mockResolvedValue(success({type:'not-found',observation}));
+    f.client.projects={resolve,list:({cursor})=>Promise.resolve(success({...observation,items:cursor?[{path:task.source.path}]:[{path:'Other.md'}],...(cursor?{}:{nextCursor:'second'})}))};
+    await expect(f.source.list()).resolves.toHaveLength(1);
+    expect(resolve).toHaveBeenCalledWith({path:task.source.path});
+    f.client.projects.list=()=>Promise.resolve(success({...observation,items:[{path:'Other.md'}]}));
+    resolve.mockClear();
+    await expect(f.source.list()).resolves.toHaveLength(1);
+    expect(resolve).not.toHaveBeenCalled();
+  });
+  it('rejects repeated project cursors',async()=>{
+    const f=fixture();
+    f.client.projects={resolve:()=>Promise.resolve(success({type:'not-found' as const,observation})),list:()=>Promise.resolve(success({...observation,items:[],nextCursor:'repeat'}))};
+    await expect(f.source.list()).rejects.toThrow('project list repeated cursor');
+  });
+  it('returns a verified new occurrence without an authored ID for atomic stamping',async()=>{
+    const f=fixture();
+    const next={...task,target:'new-target',authoredId:undefined,source:{path:'Tasks.md',line:3}};
+    f.client.tasks.toggleCompletion=()=>Promise.resolve({ok:true,receipt:{effects:'committed',recovery:'none',original:{state:'retained'},next:{target:next.target,task:next}}});
+    const result=await f.source.setStatus(mapAbyssTask(task,'- [ ] Review'),'DONE',true);
+    expect(result.nextTask).toMatchObject({id:'',taskLocation:{path:'Tasks.md',_lineNumber:3}});
+    expect(result.originalState).toBe('retained');
+  });
+});
