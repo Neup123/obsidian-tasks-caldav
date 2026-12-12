@@ -265,3 +265,32 @@ describe('native description mutation',()=>{
     expect(apply).toHaveBeenCalledTimes(1);
   });
 });
+
+
+describe('project metadata sharing', () => {
+  it.each([false,true])('exports membership and only opted-in project fields (%s)', async includeFields => {
+    const f=fixture();
+    f.client.tasks.tree=()=>Promise.resolve(success({...observation,tree:{
+      target:task.target,revision:task.revision,comments:[],timeEntries:[],commentCount:0,timeEntryCount:0
+    }}));
+    const project={path:'Projects/Secret.md',name:'Project',status:{state:'configured',id:'active'},tags:['team'],fields:[
+      {fieldId:'budget',state:'value',value:42},{fieldId:'secret',state:'absent'}
+    ]};
+    f.client.projects={resolve:()=>Promise.resolve(success({type:'found' as const,project,observation}))};
+    const src=new AbyssTaskSource({getApi:()=>success(f.client)},()=>Promise.resolve('- [ ] Review'),includeFields,'Test vault');
+    const [result]=await src.list();
+    const ref=result.abyssProjection?.find(p=>p.name==='refid');
+    expect(ref?.value).toMatch(/^urn:obsidian-project:[a-f0-9]{64}$/);
+    const props=result.abyssProjection?.find(p=>p.name==='x-obsidian-project')?.value;
+    expect(JSON.parse(props??'null')).toEqual(includeFields?{name:'Project',status:project.status,tags:['team'],fields:[{id:'budget',value:42}]}:{name:'Project'});
+    expect(JSON.stringify(result.abyssProjection)).not.toContain('Projects/Secret.md');
+  });
+  it('rejects a stale project observation rather than exporting inconsistent metadata',async()=>{
+    const f=fixture();
+    f.client.tasks.tree=()=>Promise.resolve(success({...observation,tree:{
+      target:task.target,revision:task.revision,comments:[],timeEntries:[],commentCount:0,timeEntryCount:0
+    }}));
+    f.client.projects={resolve:()=>Promise.resolve(success({type:'not-found' as const,observation:{...observation,revision:2}}))};
+    await expect(f.source.list()).rejects.toThrow('refusing incomplete sync');
+  });
+});
