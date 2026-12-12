@@ -1,0 +1,16 @@
+{
+  "calendars": [],
+  "taskSource": "abyss",
+  "syncInterval": 0,
+  "newTasksDestination": "Inbox.md",
+  "newTasksSection": "Incoming",
+  "requireManualConflictResolution": true,
+  "autoResolveObsidianWins": false,
+  "syncCompletedTasks": true,
+  "deleteBehavior": "ask",
+  "includeObsidianLink": true,
+  "obsidianLinkFormat": "markdown",
+  "notesCleaning": "markdown",
+  "showAutoSyncNotifications": false,
+  "includeAbyssProjectFields": true
+}
