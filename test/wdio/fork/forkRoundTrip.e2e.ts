@@ -215,4 +215,34 @@ describe('Fork acceptance with '+(abyss?'Abyss 2.4.0':'Tasks'), function () {
     expect(finalRows).toHaveLength(1);
     expect(finalRows[0].todo.getFirstPropertyValue('x-obsidian-tracked-ms')).toBe('3600000');
   });
+
+  it('honors keep/delete completion policies without recreating a removed original', async function () {
+    if(!abyss) this.skip();
+    const keep='Fork keep completion';
+    const remove='Fork delete completion';
+    await browser.executeObsidian(async ({app}, titles)=>{
+      await app.vault.create('CompletionPolicies.md',[
+        '- [ ] '+titles.keep+' #sync 🏁 keep',
+        '- [ ] '+titles.remove+' #sync 🏁 delete',
+      ].join('\n'));
+    },{keep,remove});
+    await waitForProvider(keep);
+    await waitForProvider(remove);
+    await syncNow();
+    const rows=await serverTasks(calendarName);
+    for(const title of [keep,remove]){
+      const row=rows.find(x=>x.todo.getFirstPropertyValue('summary')===title);
+      expect(row).toBeTruthy();
+      row!.todo.updatePropertyWithValue('status','COMPLETED');
+      row!.todo.updatePropertyWithValue('completed',ICAL.Time.fromJSDate(new Date(),true));
+      await putVtodo(calendarName,String(row!.todo.getFirstPropertyValue('uid')),row!.root.toString());
+    }
+    await syncNow();
+    const content=()=>browser.executeObsidian(async ({app})=>app.vault.read(app.vault.getAbstractFileByPath('CompletionPolicies.md') as any));
+    expect(await content()).toContain('[x] '+keep);
+    expect(await content()).not.toContain(remove);
+    await syncNow();await syncNow();
+    expect(await content()).not.toContain(remove);
+    expect((await serverTasks(calendarName)).filter(x=>x.todo.getFirstPropertyValue('summary')===remove)).toHaveLength(0);
+  });
 });

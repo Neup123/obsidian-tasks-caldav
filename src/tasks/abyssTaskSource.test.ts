@@ -323,3 +323,30 @@ describe('native project index and recurring identity recovery',()=>{
     expect(result.originalState).toBe('retained');
   });
 });
+
+describe('native idempotent completion policies',()=>{
+  it('uses complete rather than a toggle and accepts a proven removed original',async()=>{
+    const f=fixture();
+    const complete=jest.fn().mockResolvedValue({ok:true,receipt:{effects:'committed',recovery:'none',original:{state:'removed'}}});
+    const toggle=jest.fn();
+    f.client.tasks.complete=complete;f.client.tasks.toggleCompletion=toggle;
+    const result=await f.source.setStatus(mapAbyssTask({...task,onCompletion:'delete',onCompletionExplicit:true},'- [ ] Review'),'DONE',true);
+    expect(result).toEqual({originalState:'removed'});
+    expect(complete).toHaveBeenCalledTimes(1);expect(toggle).not.toHaveBeenCalled();
+  });
+  it('rereads a retained nonrecurring completion and never toggles a done task',async()=>{
+    const f=fixture();let done=false;
+    const complete=jest.fn().mockImplementation(()=>{done=true;return Promise.resolve({ok:true,receipt:{effects:'committed',recovery:'none',original:{state:'retained'}}});});
+    f.client.tasks.complete=complete;
+    f.client.tasks.resolve=()=>Promise.resolve(success({type:'found' as const,task:done?{...task,status:'done' as const,statusSymbol:'x'}:task}));
+    const original=mapAbyssTask(task,'- [ ] Review');
+    await expect(f.source.setStatus(original,'DONE',true)).resolves.toMatchObject({originalState:'retained',task:{isDone:true}});
+    await expect(f.source.setStatus(original,'DONE',true)).resolves.toMatchObject({task:{isDone:true}});
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+  it('fails closed when the provider cannot establish original identity',async()=>{
+    const f=fixture();
+    f.client.tasks.complete=()=>Promise.resolve({ok:true,receipt:{effects:'committed',recovery:'none'}});
+    await expect(f.source.setStatus(mapAbyssTask(task,'- [ ] Review'),'DONE',true)).rejects.toThrow('lacks original identity');
+  });
+});

@@ -49,6 +49,8 @@ export interface AbyssClient {
     get(target: string): Promise<Result<AbyssTask>>;
     resolve(selector: Selector): Promise<Result<{type: 'found'; task: AbyssTask} | {type: 'not-found'|'ambiguous'}>>;
     statuses(): Promise<Result<{items: readonly {symbol: string; status: Status; defaultForStatus: boolean}[]}>>;
+    /** Native idempotent completion (API v1); fallback only for older structural clients. */
+    complete?(input: Mutation): Promise<MutationResult>;
     toggleCompletion(input: Mutation): Promise<MutationResult>;
     setStatus(input: Mutation & {symbol: string}): Promise<MutationResult>;
   };
@@ -264,7 +266,7 @@ export class AbyssTaskSource {
       };
       let result: MutationResult;
       if (recurringCompletion && targetStatus === 'done') {
-        result = await client.tasks.toggleCompletion(input);
+        result = await (client.tasks.complete ? client.tasks.complete(input) : client.tasks.toggleCompletion(input));
       } else {
         const symbol = await this.defaultSymbol(client, targetStatus, preferred, sameStatus ? current.statusSymbol : undefined);
         if (sameStatus && symbol === current.statusSymbol) return {task: mapAbyssTask(current, await this.readLine(current.source.path, current.source.line))};
@@ -279,10 +281,11 @@ export class AbyssTaskSource {
         throw new Error('Abyss status mutation requires reconciliation: ' + recovery);
       }
       const originalState = result.receipt.original?.state;
+      if (recurringCompletion && client.tasks.complete && originalState === undefined) throw new Error('Abyss completion receipt lacks original identity; reconcile before retry');
       if (originalState === 'unproven') throw new Error('Abyss completion original identity unproven; reconcile before retry');
       if (result.receipt.next) {
         const next = result.receipt.next.task ?? unwrap(await client.tasks.get(result.receipt.next.target));
-        if (next.target===current.target || (next.authoredId && next.authoredId === task.id)) {
+        if (next.target !== result.receipt.next.target || next.target===current.target || (next.authoredId && next.authoredId === task.id)) {
           throw new Error('Abyss recurring completion committed but next occurrence has no distinct authored ID; reconcile before retry');
         }
         return {...(next.authoredId ? {nextId:next.authoredId} : {nextTask:mapAbyssTask(next,await this.readLine(next.source.path,next.source.line))}), ...(originalState ? {originalState} : {})};

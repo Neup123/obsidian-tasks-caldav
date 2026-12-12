@@ -16,3 +16,6 @@ All same-calendar eligible authored Abyss prerequisites are encoded as separate 
 
 ## Completion policy (#14)
 The native policy (keep/delete), explicitness and completion-relative recurrence are represented in documented X-OBSIDIAN-ON-COMPLETION, X-OBSIDIAN-ON-COMPLETION-EXPLICIT, and X-OBSIDIAN-RECURRENCE-WHEN-DONE. RRULE remains standards-compliant and no completion-relative date move is treated as proof of completion. Native receipt original state must not be unproven; a retained completion is reread. A remotely completed VTODO retains its old occurrence identity; only a date-bumped active VTODO remaps to the new occurrence. A native deleted original is handled by the existing deletion diff on next sync, honoring direction; live keep/delete recurring and nonrecurring verification is required. No replay of uncertain receipt.
+
+### Completion safety follow-up
+Use API v1 `tasks.complete`, not a toggle, for an explicit desired completion. The native receipt must prove whether the original was retained or removed; an unknown or missing original identity must be reconciled, not retried as another completion. Preserve the existing fallback only for older structural clients. New acceptance covers both nonrecurring keep and delete policies and verifies a deleted original is not recreated. Test results are recorded in PR #18.
