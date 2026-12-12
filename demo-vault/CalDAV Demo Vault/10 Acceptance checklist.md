@@ -35,3 +35,12 @@ Record PASS / FAIL / NOT TESTED for each numbered case in a separate note or rep
 
 ## Important limits
 Abyss-only features that have no VTODO counterpart (project fields, tracked time, multiple dependency relations, arbitrary status semantics) are not promised. Client rendering of custom X-properties is not guaranteed. Date fixtures are fixed and can be edited if testing later. Tasks.org UI and device deep links need actual manual observation. These checks complement, not replace, the 706 prior automated cases.
+
+## Extended coverage
+
+| Case | Action | Expected |
+| --- | --- | --- |
+| A29 | Inspect [[11 Link syntax matrix]] in Source mode, then sync | Compare all 24 cases with the expected SUMMARY table; fragments must not become tags. |
+| A30 | Change a server due date for a link-heavy title | Exact local syntax remains after ID assignment and inbound metadata edit. |
+| A31 | Sync [[12 ID-only parent]] and [[13 ID-only children]] | Independent notes with ID-only links map to RELATED-TO, then reparent and detach without moving the child note. |
+| A32 | Test [[14 Abyss limits and extra cases]] on a separate disposable copy | Record unsupported fields and delete-on-completion behavior honestly, not as passing support. |
