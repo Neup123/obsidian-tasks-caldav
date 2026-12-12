@@ -32,6 +32,8 @@ export interface CalendarMapping {
 export interface CalDAVSettings {
   calendars: CalendarMapping[];
   taskSource?: TaskSource;
+  /** Opt in to exporting project status, tags and custom field values. */
+  includeAbyssProjectFields?: boolean;
   syncInterval: number;
   newTasksDestination: string;
   newTasksSection?: string;

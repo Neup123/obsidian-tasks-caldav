@@ -107,7 +107,7 @@ export class ObsidianTasksWrapper {
     private abyss: AbyssTaskSource | null = null;
     private abyssCache: ObsidianTask[] = [];
 
-    constructor(app: App, private preference: TaskSource = 'auto') {
+    constructor(app: App, private preference: TaskSource = 'auto', private includeProjectFields = false) {
         this.app = app;
     }
 
@@ -116,6 +116,11 @@ export class ObsidianTasksWrapper {
     async applyAbyssStatus(task: ObsidianTask, status: TaskStatus, completion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string; originalState?: 'retained'|'removed'}> {
         if (!this.abyss) throw new Error('Abyss source is not active');
         return preferred === undefined ? this.abyss.setStatus(task, status, completion) : this.abyss.setStatus(task, status, completion, preferred);
+    }
+
+    async setAbyssDescription(task: ObsidianTask, body: string): Promise<ObsidianTask> {
+        if(!this.abyss)throw new Error('Abyss source is not active');
+        return this.abyss.setDescription(task,body);
     }
 
     async getAbyssStatusSymbol(status: TaskStatus, preferred?: string | null): Promise<string | undefined> {
@@ -144,7 +149,7 @@ export class ObsidianTasksWrapper {
                 const raw = (await this.app.vault.read(file)).split('\n')[line];
                 if (!raw || !isTaskLine(raw)) throw new Error('Abyss source line changed: ' + path);
                 return raw;
-            });
+            }, this.includeProjectFields, this.app.vault.getName());
             return true;
         }
         if (selected !== 'tasks' || !plugin) {
@@ -282,7 +287,7 @@ export class ObsidianTasksWrapper {
     /**
      * Update a task's content in the vault
      */
-    async updateTaskInVault(task: ObsidianTask, newContent: string, preserveAbyssDetails = false, replaceAbyssDescription = false): Promise<void> {
+    async updateTaskInVault(task: ObsidianTask, newContent: string, preserveAbyssDetails = false): Promise<void> {
         const filePath = task.taskLocation.path;
 
         // Get the file
@@ -308,15 +313,6 @@ export class ObsidianTasksWrapper {
         if (preserveAbyssDetails) {
             const header = newContent.split('\n')[0];
             lines[taskIndex] = originalIndent + header.trimStart();
-            if (replaceAbyssDescription) {
-                // Only replace the native direct description rows, never comments, sessions or nested tasks.
-                const end = subtreeEnd(lines,taskIndex);
-                const directIndent = Math.min(...lines.slice(taskIndex+1,end).filter(l=>l.trim()).map(indentWidth));
-                for(let i=end-1;i>taskIndex;i--) if(indentWidth(lines[i])===directIndent && /^\s*- >(?: |$)/.test(lines[i])) lines.splice(i,1);
-                const indent = originalIndent + '    ';
-                const body = newContent.split('\n').slice(1).map(l=>l.trimStart().replace(/^- /,''));
-                lines.splice(taskIndex+1,0,...body.map(l=>indent+'- > '+l));
-            }
             await this.app.vault.modify(file,lines.join('\n'));
             return;
         }

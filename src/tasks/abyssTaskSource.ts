@@ -36,7 +36,7 @@ type Mutation = {target: string; expectedRevision: string; requestId: string; ex
 type Receipt = {original?: {state: 'retained'|'removed'|'unproven'}; effects: 'unchanged'|'committed'|'partial'|'unknown'; recovery: Recovery; next?: {target: string; task?: AbyssTask}};
 type MutationResult = {ok: true; receipt: Receipt} | {ok: false; error: {code: string}; effects: string; recovery: Recovery};
 export interface AbyssClient {
-  info: {apiVersion: number; limits: {maxPageSize: number; maxRequestWindowMs: number}};
+  info: {apiVersion: number; contentLimits?: {maxPageEntries:number}; limits: {maxPageSize: number; maxRequestWindowMs: number}};
   ready(): Promise<Result<Observation>>;
   subscribe(listener: (event: Event) => void): Result<() => void>;
   dispose(): void;
@@ -44,6 +44,8 @@ export interface AbyssClient {
   tasks: {
     tree?(query:{target:string;expectedRevision:string;limit:number;cursor?:string}): Promise<Result<Observation & {tree:{target:string;revision:string;description?:string;comments:readonly (AbyssComment & {target:string})[];timeEntries:readonly (AbyssSession & {target:string})[];commentCount:number;timeEntryCount:number};nextCursor?:string}>>;
     list(query: {limit: number; cursor?: string}): Promise<Result<Observation & {items: readonly AbyssTask[]; nextCursor?: string}>>;
+    prepare?(query:{kind:'edit';target:string;expectedRevision:string;operation:{type:'description';target:string;text:string|null}}):Promise<Result<{target:string;revision:string;expiresAt:number}>>;
+    apply?(query:{plan:string;expectedPlanRevision:string;requestId:string;expiresAt:number}):Promise<MutationResult>;
     get(target: string): Promise<Result<AbyssTask>>;
     resolve(selector: Selector): Promise<Result<{type: 'found'; task: AbyssTask} | {type: 'not-found'|'ambiguous'}>>;
     statuses(): Promise<Result<{items: readonly {symbol: string; status: Status; defaultForStatus: boolean}[]}>>;
@@ -88,7 +90,7 @@ export function mapAbyssTask(task: AbyssTask, line: string): ObsidianTask {
   };
 }
 export class AbyssTaskSource {
-  constructor(private provider: AbyssProvider, private readLine: (path: string, line: number) => Promise<string>) {}
+  constructor(private provider: AbyssProvider, private readLine: (path: string, line: number) => Promise<string>, private includeProjectFields = false, private vaultName = '') {}
 
   private async withClient<T>(fn: (client: AbyssClient) => Promise<T>): Promise<T> {
     const client = unwrap(this.provider.getApi(1, {consumerId: 'tasks-caldav-sync'}));
@@ -142,7 +144,7 @@ export class AbyssTaskSource {
               let description: string | undefined;
               let commentCount=0, timeEntryCount=0;
               do {
-                const result=await client.tasks.tree({target:snapshot.target,expectedRevision:snapshot.revision,limit:Math.min(200,client.info.limits.maxPageSize),...(treeCursor?{cursor:treeCursor}:{})});
+                const result=await client.tasks.tree({target:snapshot.target,expectedRevision:snapshot.revision,limit:Math.min(200,client.info.contentLimits?.maxPageEntries??client.info.limits.maxPageSize),...(treeCursor?{cursor:treeCursor}:{})});
                 if (!result.ok && ['STALE_CURSOR','INCOMPLETE_READ','STALE_REVISION'].includes(result.error.code)) {stale=true;break;}
                 const page=unwrap(result);
                 if (!sameObservation(basis,page) || page.tree.target!==snapshot.target || page.tree.revision!==snapshot.revision) {stale=true;break;}
@@ -162,9 +164,9 @@ export class AbyssTaskSource {
                 if(!sameObservation(basis,result.observation)){stale=true;break;}
                 if(result.type==='found') {
                   const p=result.project;
-                  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(p.path));
+                  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([this.vaultName,p.path])));
                   const id='urn:obsidian-project:'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
-                  projects.set(path,{id,data:{name:p.name,status:p.status,tags:[...p.tags],fields:p.fields.filter(f=>f.state==='value').map(f=>({id:f.fieldId,value:f.value}))}});
+                  projects.set(path,{id,data:{name:p.name,...(this.includeProjectFields?{status:p.status,tags:[...p.tags],fields:p.fields.filter(f=>f.state==='value').map(f=>({id:f.fieldId,value:f.value}))}:{})}});
                 } else projects.set(path,null);
               }
               task.abyssProjection=projectProperties([...comments.values()],[...sessions.values()],projects.get(path));
@@ -203,6 +205,27 @@ export class AbyssTaskSource {
     if (task.id) return {authoredId: task.id};
     if (task.taskLocation._lineNumber === undefined) throw new Error('Abyss task has no source line');
     return {source: {path: task.taskLocation.path, line: task.taskLocation._lineNumber}};
+  }
+
+  /** Revision-bound native description edit; never rewrite comments, time entries or child blocks. */
+  async setDescription(task: ObsidianTask, body: string): Promise<ObsidianTask> {
+    return this.withClient(async client=>{
+      if(!client.tasks.prepare || !client.tasks.apply || !client.tasks.tree)throw new Error('Abyss native description editing unavailable');
+      const current=unwrap(await client.tasks.resolve(this.selector(task)));
+      if(current.type!=='found')throw new Error('Abyss task resolution: '+current.type);
+      const target=current.task.target;
+      const plan=unwrap(await client.tasks.prepare({kind:'edit',target,expectedRevision:current.task.revision,operation:{type:'description',target,text:body||null}}));
+      const expiresAt=Math.min(plan.expiresAt,Date.now()+Math.min(60000,client.info.limits.maxRequestWindowMs));
+      if(expiresAt<=Date.now())throw new Error('Abyss description plan expired');
+      const result=await client.tasks.apply({plan:plan.target,expectedPlanRevision:plan.revision,requestId:crypto.randomUUID(),expiresAt});
+      if(!result.ok)throw new Error('Abyss description mutation: '+result.error.code+' ('+result.effects+')');
+      if(!['committed','unchanged'].includes(result.receipt.effects)||result.receipt.recovery!=='none'||result.receipt.original?.state==='removed'||result.receipt.original?.state==='unproven')throw new Error('Abyss description mutation requires reconciliation');
+      const after=unwrap(await client.tasks.resolve(this.selector(task)));
+      if(after.type!=='found')throw new Error('Abyss description task unavailable after apply');
+      const page=unwrap(await client.tasks.tree({target:after.task.target,expectedRevision:after.task.revision,limit:1}));
+      if((page.tree.description??'')!==body)throw new Error('Abyss description readback differs after apply');
+      return mapAbyssTask(after.task,await this.readLine(after.task.source.path,after.task.source.line));
+    });
   }
 
   async setStatus(task: ObsidianTask, desired: TaskStatus, recurringCompletion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string; originalState?: 'retained'|'removed'}> {

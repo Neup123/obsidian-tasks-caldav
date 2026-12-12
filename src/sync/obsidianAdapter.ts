@@ -228,6 +228,10 @@ export class ObsidianAdapter {
 							if (!result.task) throw new Error('Abyss status transition changed task identity; reconcile before rewriting');
 							writeTarget = result.task;
 						}
+						const authored=this.authoredText.get(change.task.uid);
+						const bodyChanged=!authored || cleanNotes(authored.body,this.settings.notesCleaning)!==change.task.body;
+						const nativeDescription=existingTask.abyssDescription!==undefined;
+						if(nativeDescription && bodyChanged)writeTarget=await this.wrapper.setAbyssDescription(writeTarget,change.task.body);
 						const previousParent = this.currentParents.get(change.task.uid) ?? null;
 						const nextParent = change.task.parentUid ?? null;
 						const parent = nextParent ? references.get(nextParent) ?? this.wrapper.findTaskById(nextParent) : null;
@@ -249,11 +253,8 @@ export class ObsidianAdapter {
 							format,
 							globalFilter,
 						);
-						if(existingTask.abyssProjection !== undefined) {
-							const authored=this.authoredText.get(change.task.uid);
-							const bodyChanged=!authored || cleanNotes(authored.body,this.settings.notesCleaning)!==change.task.body;
-							await this.wrapper.updateTaskInVault(writeTarget,markdown,true,bodyChanged);
-						} else await this.wrapper.updateTaskInVault(writeTarget,markdown);
+						if(existingTask.abyssProjection !== undefined && (!bodyChanged||nativeDescription)) await this.wrapper.updateTaskInVault(writeTarget,markdown,true);
+						else await this.wrapper.updateTaskInVault(writeTarget,markdown);
 						break;
 					}
 

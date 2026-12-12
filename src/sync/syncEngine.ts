@@ -51,7 +51,7 @@ export class SyncEngine {
 	constructor(app: App, calendar: CalendarMapping, settings: CalDAVSettings) {
 		this.calendar = calendar;
 		this.settings = settings;
-		const wrapper = new ObsidianTasksWrapper(app, settings.taskSource ?? 'auto');
+		const wrapper = new ObsidianTasksWrapper(app, settings.taskSource ?? 'auto', settings.includeAbyssProjectFields === true);
 		this.taskWrapper = wrapper;
 		this.storage = new SyncStorage(app, storageIdForCalendar(calendar));
 		this.caldavAdapter = new CalDAVAdapter(

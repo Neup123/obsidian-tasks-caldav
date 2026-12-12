@@ -243,3 +243,25 @@ describe('native Abyss rich projections',()=>{
     await expect(f.source.list()).rejects.toThrow('tree incomplete');
   });
 });
+
+describe('native description mutation',()=>{
+  it('uses a revision-bound plan, applies once, and checks native readback',async()=>{
+    const f=fixture();
+    const prepare=jest.fn().mockResolvedValue(success({target:'plan',revision:'p1',expiresAt:Date.now()+30000}));
+    const apply=jest.fn().mockResolvedValue({ok:true,receipt:{effects:'committed',recovery:'none'}});
+    f.client.tasks.prepare=prepare;f.client.tasks.apply=apply;
+    f.client.tasks.tree=()=>Promise.resolve(success({...observation,tree:{target:task.target,revision:task.revision,description:'New body',comments:[],timeEntries:[],commentCount:0,timeEntryCount:0}}));
+    await expect(f.source.setDescription(mapAbyssTask(task,'- [ ] Review'),'New body')).resolves.toMatchObject({id:task.authoredId});
+    expect(prepare).toHaveBeenCalledWith({kind:'edit',target:'target',expectedRevision:'r1',operation:{type:'description',target:'target',text:'New body'}});
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+  it('never retries an uncertain mutation',async()=>{
+    const f=fixture();
+    f.client.tasks.prepare=()=>Promise.resolve(success({target:'plan',revision:'p1',expiresAt:Date.now()+30000}));
+    const apply=jest.fn().mockResolvedValue({ok:true,receipt:{effects:'partial',recovery:'reconcile'}});
+    f.client.tasks.apply=apply;
+    f.client.tasks.tree=jest.fn();
+    await expect(f.source.setDescription(mapAbyssTask(task,'- [ ] Review'),'New body')).rejects.toThrow('requires reconciliation');
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+});
