@@ -11,7 +11,7 @@ export interface CalendarObject {
 import ICAL from 'ical.js';
 import { planStatusWrite, statusFromVTODO, encodeAbyssSymbol, decodeAbyssSymbol } from './statusPlan';
 import { projectionSignature, type AbyssWireProperty } from '../tasks/abyssProjection';
-import { nativeEntries } from '../tasks/abyssInbound';
+import { nativeEntries, nativeEntryKey } from '../tasks/abyssInbound';
 import { CommonTask } from '../sync/types';
 import { extractInlineTags, stripInlineTags } from '../utils/inlineTags';
 
@@ -223,10 +223,10 @@ export class VTODOMapper {
     for(const name of this.projectionNames) for(const prop of vtodo.getAllProperties(name)) {
       if(prop.getParameter('x-obsidian-managed')==='TRUE'){vtodo.removeProperty(prop);continue;}
       const value=this.projectionValue(name,prop);
-      const signature=projectionSignature([value]);
-      const desired=remaining.findIndex(p=>projectionSignature([p])===signature);
+      const signature=nativeEntries([value]).length?nativeEntryKey(value):projectionSignature([value]);
+      const desired=remaining.findIndex(p=>(nativeEntries([p]).length?nativeEntryKey(p):projectionSignature([p]))===signature);
       if(desired>=0){remaining.splice(desired,1);continue;}
-      const owned=previous.findIndex(p=>projectionSignature([p])===signature);
+      const owned=previous.findIndex(p=>nativeEntryKey(p)===signature);
       if(owned>=0){previous.splice(owned,1);vtodo.removeProperty(prop);}
     }
     for(const value of remaining) {

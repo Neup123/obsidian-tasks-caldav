@@ -26,7 +26,7 @@ describe('Abyss wire metadata',()=>{
     const updated=mapper.taskToVTODO({...base,abyssProjection:[]},'a',original);
     expect(updated).toContain('COMMENT:Foreign comment');
     expect(updated).toContain('https://example.org/foreign');
-    expect(mapper.vtodoToTask({url:'a',data:updated}).abyssProjection).toEqual([]);
+    expect(mapper.vtodoToTask({url:'a',data:updated}).abyssProjection).toEqual([{name:'comment',type:'text',value:'Foreign comment'}]);
   });
   it('pushes changed projections without a false content conflict and is idempotent',()=>{
     const local={...base,abyssProjection:values};
@@ -38,6 +38,25 @@ describe('Abyss wire metadata',()=>{
     expect(changes.toObsidian).toHaveLength(1);
     expect(changes.toCalDAV).toHaveLength(0);
     expect(changes.conflicts).toHaveLength(0);
+  });
+  it('pulls a changed native comment after establishing a baseline and keeps derived fields outbound',()=>{
+    const old={name:'comment',type:'text' as const,value:'Old'};
+    const fresh={...old,value:'New'};
+    const prior={...base,abyssProjection:[old]};
+    const remote={...base,abyssProjection:[fresh]};
+    const changes=diff([prior],[remote],[prior],'caldav-wins');
+    expect(changes.toObsidian).toHaveLength(1);
+    expect(changes.toCalDAV).toHaveLength(0);
+    expect(diff([remote],[remote],[remote],'caldav-wins').toObsidian).toHaveLength(0);
+    expect(diff([remote],[prior],[prior],'caldav-wins').toCalDAV).toHaveLength(1);
+  });
+  it('adopts only observed native entries on explicit local removal',()=>{
+    const mapper=new VTODOMapper();mapper.setExtendedFields(true);
+    const old={name:'comment',type:'text' as const,value:'Imported'};
+    const wire=mapper.taskToVTODO(base,'a').replace('END:VTODO','COMMENT:Imported\r\nCOMMENT:Unrelated\r\nEND:VTODO');
+    const changed=mapper.taskToVTODO({...base,abyssProjection:[],managedProjectionBefore:[old]},'a',wire);
+    expect(changed).not.toContain('COMMENT:Imported');
+    expect(changed).toContain('COMMENT:Unrelated');
   });
   it('does not manage rich fields for ordinary Tasks',()=>{
     expect(diff([base],[{...base,abyssProjection:values}],[base],'caldav-wins').toCalDAV).toHaveLength(0);

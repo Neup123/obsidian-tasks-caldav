@@ -140,7 +140,11 @@ export class ObsidianTasksWrapper {
         // must never advance the shared baseline.
         for(let attempt=0;attempt<6;attempt++){
             await new Promise(resolve=>setTimeout(resolve,150));
-            const tasks=await this.abyss.list();
+            let tasks:ObsidianTask[];
+            try{tasks=await this.abyss.list();}catch(error){
+                if(attempt<5&&error instanceof Error&&/INCOMPLETE_READ|index changed|source changed|STALE_CURSOR/.test(error.message))continue;
+                throw error;
+            }
             const matches=tasks.filter(item=>item.id===task.id);
             if(matches.length===1&&nativeEntrySignature(matches[0].abyssProjection)===nativeEntrySignature(after))return matches[0];
         }

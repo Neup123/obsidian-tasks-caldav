@@ -6,9 +6,15 @@ export function nativeEntries(values?: readonly AbyssWireProperty[]): AbyssWireP
   return (values ?? []).filter(p=>p.name==='comment'||p.name==='x-obsidian-time-entry');
 }
 export function nativeEntrySignature(values?: readonly AbyssWireProperty[]): string {
-  return projectionSignature(nativeEntries(values));
+  return JSON.stringify(nativeEntries(values).map(nativeEntryKey).sort());
 }
-const key=(p:AbyssWireProperty)=>projectionSignature([p]);
+export function nativeEntryKey(p:AbyssWireProperty):string{
+  try {return JSON.stringify([p.name,nativeEntryRows(p)]);}catch{return projectionSignature([p]);}
+}
+const key=nativeEntryKey;
+function containsControl(value:string,allowNewline=false):boolean{
+  return [...value].some(c=>{const code=c.charCodeAt(0);return code<32&&!(allowNewline&&(code===9||code===10));});
+}
 export function nativeEntryDelta(before?: readonly AbyssWireProperty[], after?: readonly AbyssWireProperty[]): {remove:AbyssWireProperty[];add:AbyssWireProperty[]} {
   const remove=nativeEntries(before).slice(), add:AbyssWireProperty[]=[];
   for(const item of nativeEntries(after)){
@@ -43,7 +49,7 @@ export function nativeEntryRows(p:AbyssWireProperty):string[]{
   if(p.type!=='text')throw new Error('Native entry must be text');
   if(p.name==='comment'){
     const lines=p.value.split('\n');
-    if(!p.value.trim()||/[\r\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(p.value)||lines.some(l=>!l.trim()))throw new Error('Unsupported comment text');
+    if(!p.value.trim()||containsControl(p.value,true)||lines.some(l=>!l.trim()))throw new Error('Unsupported comment text');
     if(lines.slice(1).some(l=>/^\s*(?:[-*+] |>|[0-9]+[.)] )/.test(l)))throw new Error('Unsupported structural comment continuation');
     if(!p.timestamp && /^(?:>|(?:\[[^\]]\])|\d{4}-\d{2}-\d{2}(?:[:T ]))/.test(lines[0].trim()))throw new Error('Ambiguous untimestamped comment');
     const stamp=p.timestamp?(dateStamp(p.timestamp)?p.timestamp:instant(p.timestamp))+': ':'';
@@ -54,15 +60,16 @@ export function nativeEntryRows(p:AbyssWireProperty):string[]{
     if(value.state!=='closed')throw new Error('Remote running/broken session is read-only');
     const start=iso(value.startMs),end=iso(value.endMs);
     if(Number(value.endMs)<Number(value.startMs))throw new Error('Tracked session ends before start');
-    if(value.note!==undefined&&(typeof value.note!=='string'||/[\r\n\u0000-\u001f]/.test(value.note)))throw new Error('Unsupported session note');
+    if(value.note!==undefined&&(typeof value.note!=='string'||containsControl(value.note)))throw new Error('Unsupported session note');
     return ['- '+start+' → '+end+(value.note?' '+value.note:'')];
   }
   throw new Error('Unsupported native entry '+p.name);
 }
 const width=(line:string)=>[...(line.match(/^[ \t]*/)?.[0]??'')].reduce((n,c)=>c==='\t'?n+4-n%4:n+1,0);
 const prefix=(line:string)=>line.match(/^[ \t]*/)?.[0]??'';
-function variants(rows:string[]):string[][]{
-  return [rows,rows.map(r=>r.replace(/\.000Z/g,'Z'))];
+function variants(rows:string[],name:string):string[][]{
+  if(name==='x-obsidian-time-entry')return [rows,rows.map(r=>r.replace(/^(\- \S+)\.000Z → (\S+)\.000Z(?= |$)/,'$1Z → $2Z'))];
+  return [rows,rows.map(r=>r.replace(/^(\- \S+)\.000Z: /,'$1Z: '))];
 }
 /** Rewrite only exact, uniquely matched direct entries. Unknown spellings, nested
  * rows, stale headers and ambiguous duplicate entries fail before a write.
@@ -81,7 +88,7 @@ export function patchNativeEntries(content:string, headerIndex:number, expectedH
   const directWidth=width(childIndent);
   const ranges:{start:number;count:number}[]=[];
   for(const item of remove){
-    const rowVariants=variants(nativeEntryRows(item));
+    const rowVariants=variants(nativeEntryRows(item),item.name);
     const matches:number[]=[];
     for(let i=headerIndex+1;i<end;i++){
       if(width(lines[i])!==directWidth||ranges.some(r=>i>=r.start&&i<r.start+r.count))continue;
