@@ -10,6 +10,7 @@ export function tasksEqual(a: CommonTask, b: CommonTask): boolean {
   return (
     a.title === b.title &&
     a.status === b.status &&
+    (a.abyssStatusSymbol ?? null) === (b.abyssStatusSymbol ?? null) &&
     a.dueDate === b.dueDate &&
     a.scheduledDate === b.scheduledDate &&
     a.completedDate === b.completedDate &&

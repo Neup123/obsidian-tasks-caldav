@@ -176,7 +176,7 @@ export class ObsidianAdapter {
 						// change.task.uid is already the stable local task ID,
 						// minted and mapped at discovery by the sync engine.
 						const parent = change.task.parentUid ? references.get(change.task.parentUid) ?? this.wrapper.findTaskById(change.task.parentUid) : null;
-						const symbol = await this.wrapper.getAbyssStatusSymbol?.(change.task.status);
+						const symbol = change.task.abyssStatusSymbol == null ? await this.wrapper.getAbyssStatusSymbol?.(change.task.status) : await this.wrapper.getAbyssStatusSymbol?.(change.task.status, change.task.abyssStatusSymbol);
 						const payload = {
 							...change.task,
 							...(symbol !== undefined ? {statusSymbol: symbol} : {}),
@@ -211,8 +211,8 @@ export class ObsidianAdapter {
 						// vault's value so a CalDAV rewrite doesn't erase it.
 						const localStart = this.mapper.toCommonTask(existingTask, change.task.uid).startDate;
 						let writeTarget = existingTask;
-						if (existingTask.abyssSource && this.mapper.toCommonTask(existingTask, change.task.uid).status !== change.task.status) {
-							const result = await this.wrapper.applyAbyssStatus(existingTask, change.task.status);
+						if (existingTask.abyssSource && (this.mapper.toCommonTask(existingTask, change.task.uid).status !== change.task.status || (change.task.abyssStatusSymbol != null && change.task.abyssStatusSymbol !== existingTask.status.configuration.symbol))) {
+							const result = change.task.abyssStatusSymbol == null ? await this.wrapper.applyAbyssStatus(existingTask, change.task.status) : await this.wrapper.applyAbyssStatus(existingTask, change.task.status, false, change.task.abyssStatusSymbol);
 							if (!result.task) throw new Error('Abyss status transition changed task identity; reconcile before rewriting');
 							writeTarget = result.task;
 						}

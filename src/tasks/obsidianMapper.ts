@@ -36,7 +36,7 @@ export class ObsidianMapper {
       tags: this.cleanTags(task.tags || []),
       recurrenceRule: task.recurrence ? this.extractRecurrenceRule(task.recurrence) : '',
       body,
-      ...(task.abyssSource ? { abyssStartDate: this.formatDate(task.startDate), createdDate: this.formatDate(task.createdDate), cancelledDate: this.formatDate(task.cancelledDate), timeOfDay: task.timeOfDay ?? null, durationMinutes: task.durationMinutes ?? null, statusSymbol: task.status.configuration.symbol } : {}),
+      ...(task.abyssSource ? { abyssStartDate: this.formatDate(task.startDate), createdDate: this.formatDate(task.createdDate), cancelledDate: this.formatDate(task.cancelledDate), timeOfDay: task.timeOfDay ?? null, durationMinutes: task.durationMinutes ?? null, statusSymbol: task.status.configuration.symbol, abyssStatusSymbol: task.status.configuration.symbol } : {}),
       ...(task.dependsOn?.length ? { dependsOn: [...task.dependsOn] } : {}),
     };
   }
@@ -198,6 +198,7 @@ export class ObsidianMapper {
 
   private mapStatus(task: ObsidianTask): TaskStatus {
     if (task.abyssSource && task.status.configuration.type === 'CANCELLED') return 'CANCELLED';
+    if (task.abyssSource && task.status.configuration.type === 'IN_PROGRESS') return 'IN_PROGRESS';
     if (task.isDone) return 'DONE';
     return 'TODO';
   }

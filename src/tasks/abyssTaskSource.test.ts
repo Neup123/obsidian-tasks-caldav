@@ -54,7 +54,7 @@ describe('Abyss scan and mutation safety', () => {
     f.client.tasks.resolve = () => Promise.resolve(success({type:'found' as const,task:{...task,status:'in-progress' as const}}));
     const setStatus = jest.fn().mockRejectedValue(new Error('unexpected write'));
     f.client.tasks.setStatus = setStatus;
-    const result = await f.source.setStatus(mapAbyssTask(task, '- [ ] Review'), 'TODO');
+    const result = await f.source.setStatus(mapAbyssTask(task, '- [ ] Review'), 'IN_PROGRESS');
     expect(result.task?.isDone).toBe(false);
     expect(setStatus).not.toHaveBeenCalled();
   });

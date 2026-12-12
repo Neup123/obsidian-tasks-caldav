@@ -14,3 +14,8 @@ describe('CalDAV status transition contract', () => {
   });
   it('maps in-progress to TODO', () => expect(statusFromVTODO('IN-PROCESS')).toBe('TODO'));
 });
+
+ describe('Abyss explicit IN-PROCESS transitions', () => {
+  it('distinguishes in-progress only in extended mode', () => { expect(statusFromVTODO('IN-PROCESS', true)).toBe('IN_PROGRESS'); expect(statusFromVTODO('IN-PROCESS')).toBe('TODO'); });
+  it('keeps ongoing progress and resets stale progress on explicit reopening', () => { expect(planStatusWrite('IN-PROCESS','IN_PROGRESS',true,true)).toEqual({status:'IN-PROCESS',resetProgress:false}); expect(planStatusWrite('IN-PROCESS','TODO',true,true)).toEqual({status:'NEEDS-ACTION',resetProgress:true}); expect(planStatusWrite('COMPLETED','IN_PROGRESS',true,true)).toEqual({status:'IN-PROCESS',resetProgress:true}); });
+ });

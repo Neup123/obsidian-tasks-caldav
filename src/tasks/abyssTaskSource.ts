@@ -1,6 +1,7 @@
 import type { ObsidianTask } from './obsidianTasksWrapper';
 import { dependencyIds, validTime, validDuration } from './taskSource';
 import type { TaskStatus } from '../sync/types';
+import { validAbyssSymbol } from '../caldav/statusPlan';
 import { taskCodeFromAbyss, type AbyssPriority } from './priorityFields';
 
 // Narrow structural subset of the documented Abyss 2.4.0 API v1.
@@ -54,10 +55,10 @@ function unwrap<T>(result: Result<T>): T {
   return result.value;
 }
 function desiredStatus(desired: TaskStatus): Status {
-  return desired === 'DONE' ? 'done' : desired === 'CANCELLED' ? 'cancelled' : 'open';
+  return desired === 'DONE' ? 'done' : desired === 'CANCELLED' ? 'cancelled' : desired === 'IN_PROGRESS' ? 'in-progress' : 'open';
 }
 function matchesStatus(current: Status, target: Status): boolean {
-  return current === target || (target === 'open' && current === 'in-progress');
+  return current === target;
 }
 function sameObservation(a: Observation, b: Observation): boolean {
   return a.providerEpoch === b.providerEpoch && a.revision === b.revision && a.generation === b.generation &&
@@ -67,7 +68,7 @@ export function mapAbyssTask(task: AbyssTask, line: string): ObsidianTask {
   return {
     description: task.markdownTitle || task.title,
     originalMarkdown: line,
-    status: {configuration: {symbol: task.statusSymbol, name: task.status, type: task.status === 'cancelled' ? 'CANCELLED' : task.status === 'done' ? 'DONE' : 'TODO'}},
+    status: {configuration: {symbol: task.statusSymbol, name: task.status, type: task.status === 'cancelled' ? 'CANCELLED' : task.status === 'done' ? 'DONE' : task.status === 'in-progress' ? 'IN_PROGRESS' : 'TODO'}},
     isDone: task.status === 'done',
     priority: taskCodeFromAbyss(task.priority),
     tags: [...task.tags],
@@ -135,15 +136,18 @@ export class AbyssTaskSource {
     });
   }
 
-  private async defaultSymbol(client: AbyssClient, status: Status): Promise<string> {
+  private async defaultSymbol(client: AbyssClient, status: Status, preferred?: string | null, current?: string): Promise<string> {
     const catalog = unwrap(await client.tasks.statuses());
-    const symbol = catalog.items.find(item => item.status === status && item.defaultForStatus)?.symbol;
+    const valid = catalog.items.filter(item => item.status === status && validAbyssSymbol(item.symbol));
+    const symbol = valid.find(item => item.symbol === preferred)?.symbol ??
+      valid.find(item => item.symbol === current)?.symbol ??
+      valid.find(item => item.defaultForStatus)?.symbol;
     if (symbol === undefined) throw new Error('Abyss has no default checkbox for ' + status);
     return symbol;
   }
 
-  async defaultStatusSymbol(desired: TaskStatus): Promise<string> {
-    return this.withClient(client => this.defaultSymbol(client, desiredStatus(desired)));
+  async defaultStatusSymbol(desired: TaskStatus, preferred?: string | null): Promise<string> {
+    return this.withClient(client => this.defaultSymbol(client, desiredStatus(desired), preferred));
   }
 
   private selector(task: ObsidianTask): Selector {
@@ -152,13 +156,14 @@ export class AbyssTaskSource {
     return {source: {path: task.taskLocation.path, line: task.taskLocation._lineNumber}};
   }
 
-  async setStatus(task: ObsidianTask, desired: TaskStatus, recurringCompletion = false): Promise<{task?: ObsidianTask; nextId?: string}> {
+  async setStatus(task: ObsidianTask, desired: TaskStatus, recurringCompletion = false, preferred?: string | null): Promise<{task?: ObsidianTask; nextId?: string}> {
     return this.withClient(async client => {
       const resolved = unwrap(await client.tasks.resolve(this.selector(task)));
       if (resolved.type !== 'found') throw new Error('Abyss task resolution: ' + resolved.type);
       const current = resolved.task;
       const targetStatus = desiredStatus(desired);
-      if (matchesStatus(current.status, targetStatus)) {
+      const sameStatus = matchesStatus(current.status, targetStatus);
+      if (sameStatus && (preferred == null || preferred === current.statusSymbol)) {
         return {task: mapAbyssTask(current, await this.readLine(current.source.path, current.source.line))};
       }
       const input = {
@@ -169,7 +174,8 @@ export class AbyssTaskSource {
       if (recurringCompletion && targetStatus === 'done') {
         result = await client.tasks.toggleCompletion(input);
       } else {
-        const symbol = await this.defaultSymbol(client, targetStatus);
+        const symbol = await this.defaultSymbol(client, targetStatus, preferred, sameStatus ? current.statusSymbol : undefined);
+        if (sameStatus && symbol === current.statusSymbol) return {task: mapAbyssTask(current, await this.readLine(current.source.path, current.source.line))};
         result = await client.tasks.setStatus({...input, symbol});
       }
       if (!result.ok) throw new Error('Abyss mutation: ' + result.error.code + ' (' + result.effects + ', ' + result.recovery + ')');

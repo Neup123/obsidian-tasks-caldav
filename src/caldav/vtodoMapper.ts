@@ -9,7 +9,7 @@ export interface CalendarObject {
 }
 
 import ICAL from 'ical.js';
-import { planStatusWrite, statusFromVTODO } from './statusPlan';
+import { planStatusWrite, statusFromVTODO, encodeAbyssSymbol, decodeAbyssSymbol } from './statusPlan';
 import { CommonTask } from '../sync/types';
 import { extractInlineTags, stripInlineTags } from '../utils/inlineTags';
 
@@ -110,6 +110,7 @@ export class VTODOMapper {
     }
 
     this.applyStatus(vtodo, task.status, isUpdate);
+    if (task.abyssStatusSymbol !== undefined) this.setOrRemove(vtodo, 'x-obsidian-status-symbol', encodeAbyssSymbol(task.abyssStatusSymbol));
     // DUE and DTSTART carry the plugin's date-only values; DTSTART is the
     // scheduled date (⏳) that CalDAV clients plan by. The start date (🛫) has
     // no CalDAV counterpart and never syncs.
@@ -187,7 +188,7 @@ export class VTODOMapper {
 
   /** Apply the shared status transition; preserve foreign open progress. */
   private applyStatus(vtodo: ICAL.Component, status: CommonTask['status'], isUpdate: boolean): void {
-    const plan = planStatusWrite(this.stringValue(vtodo, 'status'), status, isUpdate);
+    const plan = planStatusWrite(this.stringValue(vtodo, 'status'), status, isUpdate, this.extendedFields);
     if (plan.status !== undefined) vtodo.updatePropertyWithValue('status', plan.status);
     if (plan.resetProgress) vtodo.removeAllProperties('percent-complete');
   }
@@ -283,7 +284,7 @@ export class VTODOMapper {
 
     return {
       title: stripInlineTags(summary) || 'Untitled Task',
-      status: statusFromVTODO(this.stringValue(component, 'status') || 'NEEDS-ACTION'),
+      status: statusFromVTODO(this.stringValue(component, 'status') || 'NEEDS-ACTION', this.extendedFields),
       dueDate: this.extractDate(component, 'due'),
       scheduledDate: this.extendedFields && this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.readDateExtension(component, 'x-obsidian-scheduled-date') : this.extractDate(component, 'dtstart'),
       startDate: null,
@@ -292,7 +293,7 @@ export class VTODOMapper {
       recurrenceRule: this.extractRecurrence(component),
       tags: this.dedupeTags([...this.extractCategories(component), ...extractInlineTags(summary)]),
       body: this.stripObsidianLinks(this.stringValue(component, 'description')),
-      ...(this.extendedFields ? { ...this.readExtendedFields(component), abyssStartDate: this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.extractDate(component, 'dtstart') : null, createdDate: this.localDateFromInstant(this.extractDateTime(component, 'created')), cancelledDate: this.readDateExtension(component, 'x-obsidian-cancelled-date') } : {}),
+      ...(this.extendedFields ? { ...this.readExtendedFields(component), abyssStatusSymbol: decodeAbyssSymbol(this.stringValue(component, 'x-obsidian-status-symbol')), abyssStartDate: this.stringValue(component, 'x-obsidian-dtstart-role') === 'START' ? this.extractDate(component, 'dtstart') : null, createdDate: this.localDateFromInstant(this.extractDateTime(component, 'created')), cancelledDate: this.readDateExtension(component, 'x-obsidian-cancelled-date') } : {}),
       ...(parentUid ? { parentUid } : {}),
     };
   }

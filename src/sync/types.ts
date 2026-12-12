@@ -1,4 +1,4 @@
-export type TaskStatus = 'TODO' | 'DONE' | 'CANCELLED';
+export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED';
 export type TaskPriority = 'none' | 'lowest' | 'low' | 'medium' | 'high' | 'highest';
 
 export interface CommonTask {
@@ -17,6 +17,8 @@ export interface CommonTask {
   durationMinutes?: number | null;
   /** Local checkbox symbol for custom Abyss statuses; never participates in diff. */
   statusSymbol?: string;
+  /** Optional exact Abyss checkbox symbol; authoritative category is status. */
+  abyssStatusSymbol?: string | null;
   status: TaskStatus;
   dueDate: string | null;       // 'YYYY-MM-DD'
   startDate: string | null;     // local legacy Tasks field
