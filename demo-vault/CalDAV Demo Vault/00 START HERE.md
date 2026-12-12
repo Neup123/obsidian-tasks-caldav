@@ -21,3 +21,8 @@ This is a disposable synthetic vault. Both Tasks CalDAV Sync (fork candidate 69a
 - [[Reference Note]] — target of internal links.
 
 Do not expect every Abyss UI feature (e.g. time tracking, project-specific fields or arbitrary custom statuses) to map to CalDAV. See the checklist for known protocol limitations.
+
+## Extended coverage
+- [[11 Link syntax matrix]] — 24 explicit title/link variants; use Source mode to see the raw syntax.
+- [[12 ID-only parent]] and [[13 ID-only children]] — parent/child in separate notes linked only by the authored task IDs.
+- [[14 Abyss limits and extra cases]] — known mapping gaps, including creation/start/cancellation dates and delete-on-completion. Do not expect unsupported fields to sync.
