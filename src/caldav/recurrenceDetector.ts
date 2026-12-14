@@ -20,7 +20,8 @@ export function detectRecurrenceCompletion(
     return { isCompletion: true, reason: 'status-completed' };
   }
 
-  if (isDateBumpCompletion(current, baseline)) {
+  // A completion-relative rule cannot be inferred from a scheduled-date move.
+  if (!current.recurrenceWhenDone && !baseline.recurrenceWhenDone && isDateBumpCompletion(current, baseline)) {
     return { isCompletion: true, reason: 'date-bumped' };
   }
 

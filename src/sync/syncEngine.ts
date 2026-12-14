@@ -6,14 +6,18 @@ import { CalDAVSettings, CalendarMapping, IdMapping, SyncDirection } from "../ty
 import { CalDAVAdapter } from "./caldavAdapter";
 import { ObsidianAdapter } from "./obsidianAdapter";
 import { diff } from "./diff";
+import { expectedCommentSnapshot, reconcileCalendarComments } from '../utils/commentPlacement';
+import { projectEntries } from '../tasks/abyssProjects';
+import { syncProjectionEntries } from '../tasks/abyssInbound';
 import { applicableChanges } from "./applicableChanges";
 import { SyncProgress } from "./progress";
-import { CommonTask, Conflict, ConflictStrategy, SyncChange } from "./types";
+import { CommonTask, Conflict, ConflictStrategy, SyncChange, ConflictDecisions } from "./types";
 import { storageIdForCalendar } from "../utils/calendarStorageId";
 import { calendarLabel } from "../utils/calendarLabel";
 
 export interface SyncResult {
 	calendarName: string;
+	calendarKey?:string;
 	success: boolean;
 	message: string;
 	created: { toObsidian: number; toCalDAV: number };
@@ -28,12 +32,16 @@ export interface SyncResult {
 		obsidianTasks?: CommonTask[];
 		caldavTasks?: CommonTask[];
 		baselineTasks?: CommonTask[];
+		calendarReadback?: CommonTask[];
+		readbackError?: string;
+		sentWire?: {uid:string;data:string}[];
 	};
 }
 
 export interface SyncOptions {
 	/** Preview changes without writing to either side. */
 	dryRun?: boolean;
+	decisions?:ConflictDecisions;
 	/** Sync was triggered automatically (not by an explicit user command). */
 	background?: boolean;
 	/** Called with updated counts as each change is applied. */
@@ -46,11 +54,13 @@ export class SyncEngine {
 	private storage: SyncStorage;
 	private caldavAdapter: CalDAVAdapter;
 	private obsidianAdapter: ObsidianAdapter;
+	private taskWrapper: ObsidianTasksWrapper;
 
 	constructor(app: App, calendar: CalendarMapping, settings: CalDAVSettings) {
 		this.calendar = calendar;
 		this.settings = settings;
-		const wrapper = new ObsidianTasksWrapper(app);
+		const wrapper = new ObsidianTasksWrapper(app, settings.taskSource ?? 'auto', settings.includeAbyssProjectFields === true);
+		this.taskWrapper = wrapper;
 		this.storage = new SyncStorage(app, storageIdForCalendar(calendar));
 		this.caldavAdapter = new CalDAVAdapter(
 			new CalDAVClientDirect(calendar),
@@ -61,20 +71,32 @@ export class SyncEngine {
 			newTasksDestination: settings.newTasksDestination,
 			newTasksSection: settings.newTasksSection,
 			includeObsidianLink: settings.includeObsidianLink,
+			obsidianLinkScheme: settings.obsidianLinkScheme,
+			obsidianLinkPlacement: settings.obsidianLinkPlacement,
+			obsidianLinkFormat: settings.obsidianLinkFormat,
+			notesCleaning: settings.notesCleaning,
+			includeLinkedContext: settings.includeLinkedContext,
+			commentPlacement: settings.commentPlacement,
 			getVaultName: () => app.vault.getName(),
 		});
 	}
 
 	async initialize(): Promise<boolean> {
 		if (!this.obsidianAdapter.isReady()) {
-			new Notice("Tasks plugin required for sync");
+			new Notice("Enable the selected task source before syncing");
 			return false;
 		}
+		this.caldavAdapter.setExtendedFields(this.taskWrapper.usesAbyss?.() ?? false);
+		this.caldavAdapter.setLinkFormat(this.settings.obsidianLinkFormat ?? 'raw');
 		await this.storage.initialize();
 		return true;
 	}
 
-	async sync({ dryRun = false, background = false, onProgress }: SyncOptions = {}): Promise<SyncResult> {
+	getCalendarKey():string{return storageIdForCalendar(this.calendar);}
+
+	async sync({ dryRun = false, background = false, onProgress, decisions }: SyncOptions = {}): Promise<SyncResult> {
+		let before: Partial<SyncResult['details']> = {};
+		this.caldavAdapter.resetLastSent?.();
 		try {
 			const showProgress = !background || this.settings.showAutoSyncNotifications;
 			if (showProgress) {
@@ -86,14 +108,20 @@ export class SyncEngine {
 			const caldavTasks = await this.caldavAdapter.fetchTasks(idMapping);
 			const obsidianTasks = await this.obsidianAdapter.fetchTasks();
 			const baseline = this.getOrSeedBaseline(obsidianTasks, caldavTasks, idMapping);
+			before = {obsidianTasks,caldavTasks,baselineTasks:baseline};
 
-			const changeset = diff(obsidianTasks, caldavTasks, baseline, this.conflictStrategy());
+			const changeset = diff(obsidianTasks, caldavTasks, baseline, this.conflictStrategy(),{commentPolicy:this.settings.commentConflictPolicy,decisions,merge:this.direction()==='bidirectional',direction:this.direction()});
 			const applicable = applicableChanges(changeset, this.direction());
+			before={...before,toObsidian:applicable.toObsidian,toCalDAV:applicable.toCalDAV,conflictDetails:applicable.conflicts};
 
 			if (dryRun) return this.buildResult(applicable, obsidianTasks, caldavTasks, baseline, true, showProgress);
 
 			this.completePulledIdentities(applicable, idMapping);
 			this.healUnmappedVaultMatches(caldavTasks, obsidianTasks, idMapping);
+			this.caldavAdapter.resolveDependencyUids?.(caldavTasks,idMapping);
+			for (const task of caldavTasks) {
+				if (task.caldavParentId) task.parentUid = idMapping.caldavUidToTaskId[task.caldavParentId] ?? task.caldavParentId;
+			}
 
 			const progress: SyncProgress = {
 				pullDone: 0,
@@ -127,9 +155,21 @@ export class SyncEngine {
 			this.persistState(obsidianTasks, caldavTasks, applicable, idMapping);
 			await this.storage.save();
 
-			return this.buildResult(applicable, obsidianTasks, caldavTasks, baseline, false, showProgress);
+			const result = this.buildResult(applicable, obsidianTasks, caldavTasks, baseline, false, showProgress);
+			if (!background) {
+				result.details.sentWire = this.caldavAdapter.getLastSent?.();
+				if (applicable.toCalDAV.length > 0) {
+					try { result.details.calendarReadback = await this.caldavAdapter.fetchTasks(idMapping); }
+					catch (error) { result.details.readbackError = error instanceof Error ? error.message : 'Readback unavailable'; }
+				}
+			}
+			return result;
 		} catch (error) {
-			return this.buildErrorResult(error);
+			const result = this.buildErrorResult(error);
+			Object.assign(result.details,before);
+			result.conflicts=result.details.conflictDetails.length;
+			if (!background && !dryRun) result.details.sentWire = this.caldavAdapter.getLastSent?.();
+			return result;
 		}
 	}
 
@@ -160,6 +200,7 @@ export class SyncEngine {
 		const direction = this.direction();
 		if (direction === "pull") return "caldav-wins";
 		if (direction === "push") return "obsidian-wins";
+		if(this.settings.requireManualConflictResolution)return 'manual';
 		return this.settings.autoResolveObsidianWins
 			? "obsidian-wins"
 			: "caldav-wins";
@@ -212,11 +253,11 @@ export class SyncEngine {
 	 * re-keying. The server UID is always read from `caldavId`, never from `uid`.
 	 */
 	private completePulledIdentities(
-		changeset: { toObsidian: SyncChange[]; toCalDAV: SyncChange[] },
+		changeset: { toObsidian: SyncChange[]; toCalDAV: SyncChange[]; conflicts?:Conflict[] },
 		idMapping: IdMapping,
 	): void {
 		for (const change of changeset.toObsidian) {
-			if (change.type === "create") {
+			if (change.type === "create" && !change.task.uid) {
 				change.task.uid = this.mintTaskIdForCaldav(change.task, idMapping);
 			}
 		}
@@ -264,7 +305,7 @@ export class SyncEngine {
 	private updateIdMapping(
 		idMapping: IdMapping,
 		completionRemappings: Array<{ oldTaskId: string; newTaskId: string }>,
-		changeset: { toObsidian: SyncChange[]; toCalDAV: SyncChange[] },
+		changeset: { toObsidian: SyncChange[]; toCalDAV: SyncChange[]; conflicts?:Conflict[] },
 	): void {
 		for (const { oldTaskId, newTaskId } of completionRemappings) {
 			const caldavUID = idMapping.taskIdToCaldavUid[oldTaskId];
@@ -278,7 +319,7 @@ export class SyncEngine {
 
 		for (const change of changeset.toCalDAV) {
 			if (change.type === "create") {
-				const caldavUID = change.task.uid;
+				const caldavUID = idMapping.taskIdToCaldavUid[change.task.uid]??change.task.uid;
 				idMapping.taskIdToCaldavUid[change.task.uid] = caldavUID;
 				idMapping.caldavUidToTaskId[caldavUID] = change.task.uid;
 			}
@@ -309,7 +350,7 @@ export class SyncEngine {
 	private persistState(
 		obsidianTasks: CommonTask[],
 		caldavTasks: CommonTask[],
-		changeset: { toObsidian: SyncChange[]; toCalDAV: SyncChange[] },
+		changeset: { toObsidian: SyncChange[]; toCalDAV: SyncChange[]; conflicts?:Conflict[] },
 		idMapping: IdMapping,
 	): void {
 		this.storage.setIdMapping(idMapping);
@@ -322,19 +363,28 @@ export class SyncEngine {
 	private computeNewBaseline(
 		obsidianTasks: CommonTask[],
 		caldavTasks: CommonTask[],
-		changeset: { toObsidian: SyncChange[]; toCalDAV: SyncChange[] },
+		changeset: { toObsidian: SyncChange[]; toCalDAV: SyncChange[]; conflicts?:Conflict[] },
 	): CommonTask[] {
 		const baselineMap = new Map<string, CommonTask>();
 
+		const pending=new Set((changeset.conflicts??[]).filter(c=>c.unresolved).map(c=>c.uid));
+		const changed=new Set([...changeset.toObsidian,...changeset.toCalDAV].map(c=>c.task.uid));
+		const remoteByUid=new Map(caldavTasks.map(t=>[t.uid,t]));
+		const oldByUid=new Map(this.storage.getBaseline().map(t=>[t.uid,t]));
+		for(const uid of pending){const old=oldByUid.get(uid);if(old)baselineMap.set(uid,old);}
 		for (const task of obsidianTasks) {
-			baselineMap.set(task.uid, task);
+			const remote=remoteByUid.get(task.uid);
+			const old=oldByUid.get(task.uid);
+			if(pending.has(task.uid)){if(old)baselineMap.set(task.uid,old);continue;}
+			const observed=remote&&task.commentPlacement&&!changed.has(task.uid)?reconcileCalendarComments(remote,old,this.settings.commentConflictPolicy):undefined;
+			baselineMap.set(task.uid,observed?.commentReadback?{...task,commentPlacement:observed.commentPlacement??task.commentPlacement,commentReadback:observed.commentReadback}:task);
 		}
 		for (const task of caldavTasks) {
 			// An unmapped CalDAV task has no stable Obsidian identity to persist;
 			// keying the baseline by "" would write a phantom duplicate. Matched
 			// tasks were already stamped by healUnmappedVaultMatches; anything
 			// still empty here (e.g. a mapping-less delete) must not be persisted.
-			if (task.uid === "") continue;
+			if (task.uid === ""||pending.has(task.uid)) continue;
 			if (!baselineMap.has(task.uid)) {
 				baselineMap.set(task.uid, task);
 			}
@@ -355,7 +405,7 @@ export class SyncEngine {
 			}
 		}
 
-		return Array.from(baselineMap.values()).map((task) => this.forBaseline(task));
+		return Array.from(baselineMap.values()).map((task) => pending.has(task.uid)?task:this.forBaseline(task));
 	}
 
 	/**
@@ -364,9 +414,27 @@ export class SyncEngine {
 	 * persisted copy is both dead weight and a leak of server identity.
 	 */
 	private forBaseline(task: CommonTask): CommonTask {
-		if (task.caldavId === undefined) return task;
 		const copy = { ...task };
 		delete copy.caldavId;
+		delete copy.calendarLink;
+		if(copy.commentReadback && copy.commentPlacement){
+			const {block,entries,fieldEntries}=copy.commentReadback;
+			copy.commentSnapshot={block,entries,fieldEntries};
+		}else if(copy.commentPlacement)copy.commentSnapshot=expectedCommentSnapshot(copy);
+		delete copy.commentReadback;
+		delete copy.wireData;
+		delete copy.localTimerProjection;
+		delete copy.legacyTimerProjection;
+		delete copy.obsidianSourceUrl;
+		delete copy.previousObsidianUrl;
+		delete copy.caldavParentId;
+		delete copy.dependsOn;
+		delete copy.caldavDependencyIds;
+		delete copy.managedDependencyIds;
+		if(copy.abyssProjection!==undefined)copy.abyssProjection=[...syncProjectionEntries(copy.abyssProjection),...projectEntries(copy.abyssProjection)];
+		delete copy.abyssProjectImport;
+		delete copy.managedProjectionBefore;
+		delete copy.managedRemindersBefore;
 		return copy;
 	}
 
@@ -394,12 +462,15 @@ export class SyncEngine {
 				`To calendar: ${counts.created.toCalDAV}+${counts.updated.toCalDAV}+${counts.deleted.toCalDAV}` +
 				reconciledSuffix;
 
+		const unresolved=changeset.conflicts.filter(c=>c.unresolved).length;
+		if(unresolved)new Notice(`${unresolved} task conflicts need review; affected tasks were not changed`,8000);
 		if (showProgress) {
 			new Notice(message, dryRun ? 10000 : 5000);
 		}
 
 		return {
 			calendarName: calendarLabel(this.calendar),
+			calendarKey:this.getCalendarKey(),
 			success: true,
 			message,
 			...counts,
@@ -442,6 +513,7 @@ export class SyncEngine {
 		console.error("Sync error:", error);
 		return {
 			calendarName: calendarLabel(this.calendar),
+			calendarKey:this.getCalendarKey(),
 			success: false,
 			message,
 			created: { toObsidian: 0, toCalDAV: 0 },

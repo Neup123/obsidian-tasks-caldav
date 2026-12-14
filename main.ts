@@ -1,5 +1,6 @@
 import { App, Editor, Notice, Platform, Plugin, PluginSettingTab, Setting } from 'obsidian';
 import { CalDAVSettings, CalendarMapping, SyncDirection } from './src/types';
+import { normalizeCommentPlacement } from './src/utils/commentPlacement';
 import { describeIncompleteCalendar } from './src/utils/calendarConfig';
 import { calendarLabel } from './src/utils/calendarLabel';
 import { loadSettingsFrom, resolveSettings } from './src/utils/settingsLoader';
@@ -8,6 +9,7 @@ import { extractTaskId, isValidTaskId } from './src/utils/taskIdGenerator';
 import { SyncEngine, SyncResult } from './src/sync/syncEngine';
 import { SyncGate } from './src/sync/syncGate';
 import { SyncProgress } from './src/sync/progress';
+import type { ConflictDecisions } from './src/sync/types';
 import { dumpCalDAVRequests } from './src/caldav/requestDumper';
 import { SyncResultModal } from './src/ui/syncResultModal';
 import { BrowseCalendarsModal } from './src/ui/browseCalendarsModal';
@@ -71,7 +73,7 @@ export default class CalDAVSyncPlugin extends Plugin {
 				}
 				const results = await this.syncAllEngines(false);
 				if (results === null) return;
-				new SyncResultModal(this.app, results, false).open();
+				new SyncResultModal(this.app, results, false, async decisions=>await this.syncAllEngines(false,decisions)??[]).open();
 			}
 		});
 
@@ -85,7 +87,7 @@ export default class CalDAVSyncPlugin extends Plugin {
 				}
 				const results = await this.syncAllEngines(true);
 				if (results === null) return;
-				new SyncResultModal(this.app, results, true, async () => await this.syncAllEngines(false) ?? []).open();
+				new SyncResultModal(this.app, results, true, async decisions => await this.syncAllEngines(false,decisions) ?? []).open();
 			}
 		});
 
@@ -294,7 +296,7 @@ export default class CalDAVSyncPlugin extends Plugin {
 		});
 	}
 
-	private async syncAllEngines(dryRun: boolean): Promise<SyncResult[] | null> {
+	private async syncAllEngines(dryRun: boolean, decisions?:Readonly<Record<string,ConflictDecisions>>): Promise<SyncResult[] | null> {
 		if (!this.syncsOnThisDevice()) {
 			new Notice('Syncing is off on this device — turn on sync from this device in the plugin settings.');
 			return null;
@@ -303,7 +305,7 @@ export default class CalDAVSyncPlugin extends Plugin {
 			const out: SyncResult[] = [];
 			for (const engine of this.syncEngines) {
 				this.syncProgress();
-				out.push(await engine.sync({ dryRun, onProgress: (p) => this.syncProgress(p) }));
+				out.push(await engine.sync({ dryRun, decisions:decisions?.[engine.getCalendarKey()], onProgress: (p) => this.syncProgress(p) }));
 			}
 			return out;
 		});
@@ -386,6 +388,26 @@ class CalDAVSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl)
+			.setName('Task source')
+			// eslint-disable-next-line obsidianmd/ui/sentence-case -- Abyss and Tasks are provider names.
+			.setDesc('Auto-detect prefers Abyss when both supported providers are enabled. Select Tasks or Abyss explicitly to keep using that provider.')
+			.addDropdown(dropdown => dropdown.addOption('auto', 'Auto-detect').addOption('tasks', 'Tasks').addOption('abyss', 'Abyss')
+				.setValue(this.plugin.settings.taskSource ?? 'auto')
+				.onChange(async value => {
+					if (value !== 'auto' && value !== 'tasks' && value !== 'abyss') return;
+					this.plugin.settings.taskSource = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName('Include project details')
+			.setDesc('Export project status, tags and custom fields, and allow changes to known local projects from synced calendars. Off by default.')
+			.addToggle(toggle => toggle.setValue(this.plugin.settings.includeAbyssProjectFields === true).onChange(async value => {
+				this.plugin.settings.includeAbyssProjectFields = value;
+				await this.plugin.saveSettings();
+			}));
+
+		new Setting(containerEl)
 			.setName('New tasks destination')
 			.setDesc('File where new calendar tasks will be added')
 			.addText(text => text
@@ -408,12 +430,78 @@ class CalDAVSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl)
+			.setName('Notes format for calendar sync')
+			.setDesc('Task titles use readable text while preserving strikethrough markers. Choose whether notes retain standard Markdown, become plain text, or retain all authored markup.')
+			.addDropdown(dropdown => dropdown.addOption('markdown', 'Keep standard Markdown').addOption('plain', 'Plain text').addOption('none', 'Unchanged')
+				.setValue(this.plugin.settings.notesCleaning ?? 'markdown')
+				.onChange(async value => {
+					if (value !== 'markdown' && value !== 'plain' && value !== 'none') return;
+					this.plugin.settings.notesCleaning = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName('Comment placement')
+			// eslint-disable-next-line obsidianmd/ui/sentence-case -- Abyss is a provider name.
+			.setDesc('Applies to Abyss tasks only. Many calendar clients do not display comments. Choose description or both to keep them visible.')
+			.addDropdown(dropdown=>dropdown
+				.addOption('description','Description only')
+				.addOption('comment','Comment field only')
+				.addOption('both','Both')
+				.setValue(normalizeCommentPlacement(this.plugin.settings.commentPlacement))
+				.onChange(async value=>{
+					this.plugin.settings.commentPlacement=normalizeCommentPlacement(value);
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName('Include referenced note context')
+			.setDesc('Export content from explicit Markdown embeds in task titles or notes. Referenced content is sent to the calendar as read-only context; tasks in it are not synced as children. Off by default for privacy.')
+			.addToggle(toggle=>toggle.setValue(this.plugin.settings.includeLinkedContext === true).onChange(async value=>{
+				this.plugin.settings.includeLinkedContext=value;
+				await this.plugin.saveSettings();
+			}));
+
+		new Setting(containerEl)
 			.setName('Include Obsidian link in synced tasks')
-			.setDesc('Embed a deep link to each synced task so you can open it in Obsidian from your calendar client. The link refreshes only when the task itself changes, so moving the source file will not update already-synced tasks. Existing link lines inside task bodies are stripped on sync-back.')
+			.setDesc('Embed a deep link to the source file. Native links are local; HTTPS links use obsid.net when opened and disclose the vault name and file path to that service.')
 			.addToggle(toggle => toggle
 				.setValue(this.plugin.settings.includeObsidianLink)
 				.onChange(async (value) => {
 					this.plugin.settings.includeObsidianLink = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName('Obsidian link protocol')
+			.setDesc('Open directly in Obsidian or redirect via obsid.net. Use the redirect only if you trust the service with vault names and paths.')
+			.addDropdown(dropdown => dropdown.addOption('native','Open in Obsidian').addOption('https','Web redirect (HTTPS)')
+				.setValue(this.plugin.settings.obsidianLinkScheme ?? 'native')
+				.onChange(async value => {
+					if (value !== 'native' && value !== 'https') return;
+					this.plugin.settings.obsidianLinkScheme = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName('Obsidian link placement')
+			.setDesc('Choose where the generated link appears. A foreign URL is preserved.')
+			.addDropdown(dropdown => dropdown.addOption('description','Description only').addOption('url','URL field only').addOption('both','Both')
+				.setValue(this.plugin.settings.obsidianLinkPlacement === 'none' ? 'both' : this.plugin.settings.obsidianLinkPlacement ?? 'both')
+				.onChange(async value => {
+					if (value !== 'description' && value !== 'url' && value !== 'both') return;
+					this.plugin.settings.obsidianLinkPlacement = value;
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName('Obsidian description link format')
+			.setDesc('When links are enabled, choose a raw URL or a Markdown link. Both appear in a separate paragraph at the end. Applies on the next task write.')
+			.addDropdown(dropdown => dropdown.addOption('raw', 'Raw URL at end').addOption('markdown', 'Markdown link at end')
+				.setValue(this.plugin.settings.obsidianLinkFormat ?? 'raw')
+				.onChange(async value => {
+					if (value !== 'raw' && value !== 'markdown') return;
+					this.plugin.settings.obsidianLinkFormat = value;
 					await this.plugin.saveSettings();
 				}));
 
@@ -432,22 +520,29 @@ class CalDAVSettingTab extends PluginSettingTab {
 			.setHeading();
 
 		new Setting(containerEl)
-			.setName('Require manual conflict resolution')
-			.setDesc('When conflicts occur, require manual review before syncing')
-			.addToggle(toggle => toggle
-				.setValue(this.plugin.settings.requireManualConflictResolution)
-				.onChange(async (value) => {
-					this.plugin.settings.requireManualConflictResolution = value;
+			.setName('Conflicting task edits')
+			.setDesc('Independent changes merge first. Choose what to do when both sides change the same field.')
+			.addDropdown(dropdown=>dropdown
+				.addOption('manual','Review manually')
+				.addOption('obsidian','Prefer Obsidian')
+				.addOption('calendar','Prefer calendar')
+				.setValue(this.plugin.settings.requireManualConflictResolution?'manual':this.plugin.settings.autoResolveObsidianWins?'obsidian':'calendar')
+				.onChange(async value=>{
+					this.plugin.settings.requireManualConflictResolution=value==='manual';
+					this.plugin.settings.autoResolveObsidianWins=value==='obsidian';
 					await this.plugin.saveSettings();
 				}));
 
 		new Setting(containerEl)
-			.setName('Auto-resolve with Obsidian version')
-			.setDesc('When conflicts occur, automatically choose Obsidian version')
-			.addToggle(toggle => toggle
-				.setValue(this.plugin.settings.autoResolveObsidianWins)
-				.onChange(async (value) => {
-					this.plugin.settings.autoResolveObsidianWins = value;
+			.setName('Conflicting comment copies')
+			.setDesc('When both comment locations have different edits that cannot merge, choose a preferred location or review manually.')
+			.addDropdown(dropdown=>dropdown
+				.addOption('manual','Review manually')
+				.addOption('description-wins','Prefer description')
+				.addOption('comment-wins','Prefer comment field')
+				.setValue(this.plugin.settings.commentConflictPolicy??'manual')
+				.onChange(async value=>{
+					this.plugin.settings.commentConflictPolicy=value==='description-wins'||value==='comment-wins'?value:'manual';
 					await this.plugin.saveSettings();
 				}));
 	}

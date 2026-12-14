@@ -13,9 +13,11 @@ class MockTFile extends TFile {
 // Mock App for testing
 const mockApp = {
     vault: {
+        getName: jest.fn().mockReturnValue('Test vault'),
         getAbstractFileByPath: jest.fn(),
         read: jest.fn(),
         modify: jest.fn(),
+        process: jest.fn(),
         create: jest.fn()
     },
     plugins: {
@@ -64,6 +66,75 @@ describe('ObsidianTasksWrapper', () => {
 
     beforeEach(() => {
         wrapper = new ObsidianTasksWrapper(mockApp as unknown as App);
+    });
+
+    describe('provider selection and status delegation', () => {
+        it('selects the explicitly requested Abyss provider, delegates status, and rejects unavailable sources', async () => {
+            const plugins = mockApp.plugins.plugins as Record<string, unknown>;
+            const previous = {...plugins};
+            try {
+                plugins['abyss-tasks'] = {getApi: jest.fn()};
+                plugins['obsidian-tasks-plugin'] = {getTasks: jest.fn().mockReturnValue([])};
+                const abyss = new ObsidianTasksWrapper(mockApp as unknown as App, 'abyss');
+                expect(abyss.initialize()).toBe(true);
+                expect(abyss.usesAbyss()).toBe(true);
+                expect(abyss.isReady()).toBe(true);
+                const task = createMockTask();
+                const source = {setStatus: jest.fn().mockResolvedValue({task}), defaultStatusSymbol: jest.fn().mockResolvedValue('-')};
+                (abyss as unknown as {abyss: typeof source}).abyss = source;
+                await expect(abyss.applyAbyssStatus(task,'CANCELLED')).resolves.toEqual({task});
+                expect(source.setStatus).toHaveBeenCalledWith(task,'CANCELLED',false);
+                await expect(abyss.getAbyssStatusSymbol('CANCELLED')).resolves.toBe('-');
+                expect(wrapper.initialize()).toBe(true);
+                expect(wrapper.usesAbyss()).toBe(true);
+                const explicitTasks = new ObsidianTasksWrapper(mockApp as unknown as App, 'tasks');
+                expect(explicitTasks.initialize()).toBe(true);
+                expect(explicitTasks.usesAbyss()).toBe(false);
+                await expect(explicitTasks.applyAbyssStatus(task,'DONE')).rejects.toThrow('not active');
+                await expect(explicitTasks.getAbyssStatusSymbol('DONE')).resolves.toBeUndefined();
+                delete plugins['abyss-tasks'];
+                expect(abyss.initialize()).toBe(false);
+                expect(abyss.isReady()).toBe(false);
+            } finally {
+                for (const key of Object.keys(plugins)) delete plugins[key];
+                Object.assign(plugins, previous);
+            }
+        });
+    });
+
+    describe('Abyss associated vault reads', () => {
+        function attachAbyss(tasks: ObsidianTask[]): void {
+            const source = {
+                listConsistent: async (assemble: (items: ObsidianTask[]) => Promise<unknown>) => assemble(tasks),
+            };
+            (wrapper as unknown as { abyss: typeof source }).abyss = source;
+        }
+
+        it('assembles notes under a consistent scan and caches only accepted tasks', async () => {
+            const raw = '- [ ] Review';
+            const task = createMockTask({ abyssSource: true, originalMarkdown: raw, taskLocation: {path:'test.md',_lineNumber:0} });
+            attachAbyss([task]);
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(new MockTFile('test.md'));
+            mockApp.vault.read.mockResolvedValue(raw + '\n    - Note');
+            await expect(wrapper.getAllTasksWithBody()).resolves.toEqual([{task, body:'Note'}]);
+            expect(wrapper.getAllTasks()).toEqual([task]);
+        });
+
+        it('rejects a missing file instead of treating its notes as empty', async () => {
+            const task = createMockTask({ abyssSource: true });
+            attachAbyss([task]);
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(null);
+            await expect(wrapper.getAllTasksWithBody()).rejects.toThrow('file missing');
+            expect(wrapper.getAllTasks()).toEqual([]);
+        });
+
+        it('rejects a changed line even if its ID matches', async () => {
+            const task = createMockTask({ abyssSource: true, id:'same', originalMarkdown:'- [ ] Old 🆔 same', taskLocation:{path:'test.md',_lineNumber:0} });
+            attachAbyss([task]);
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(new MockTFile('test.md'));
+            mockApp.vault.read.mockResolvedValue('- [ ] New 🆔 same');
+            await expect(wrapper.getAllTasksWithBody()).rejects.toThrow('source changed');
+        });
     });
 
     describe('filterTasks', () => {
@@ -391,6 +462,31 @@ describe('ObsidianTasksWrapper', () => {
             await expect(
                 wrapper.createTask('- [ ] Task', 'not-a-file')
             ).rejects.toThrow('Path is not a file: not-a-file');
+        });
+    });
+
+    describe('stampTaskId', () => {
+        it('adds only an ID to the source line and leaves notes, children and siblings unchanged', async () => {
+            const file = new MockTFile('test.md');
+            const raw = '    - [/] **Review** ⏫ ^block';
+            let content = '- [ ] Parent\n' + raw + '\n        - Note\n        - [ ] Child\n- [ ] Sibling\n';
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(file);
+            mockApp.vault.process.mockImplementation((_file: unknown, fn: (s: string) => string) => {
+                content = fn(content);
+                return Promise.resolve(content);
+            });
+            const task = createMockTask({originalMarkdown: raw});
+            await wrapper.stampTaskId(task, '20261210-abcd', 'emoji');
+            expect(content).toBe('- [ ] Parent\n    - [/] **Review** ⏫ 🆔 20261210-abcd ^block\n        - Note\n        - [ ] Child\n- [ ] Sibling\n');
+            await wrapper.stampTaskId(task, '20261210-abcd', 'emoji');
+            expect(content.match(/20261210-abcd/g)).toHaveLength(1);
+        });
+        it('rejects a stale source line instead of rewriting another task', async () => {
+            const file = new MockTFile('test.md');
+            const content = '- [ ] Different task';
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(file);
+            mockApp.vault.process.mockImplementation((_file: unknown, fn: (s: string) => string) => Promise.resolve(fn(content)));
+            await expect(wrapper.stampTaskId(createMockTask(), '20261210-abcd', 'emoji')).rejects.toThrow('source task changed');
         });
     });
 
@@ -740,6 +836,11 @@ More content`;
             expect(wrapper.extractBodyFromFile(content, 0)).toBe('Note one\nNote two');
         });
 
+        it('keeps continuation and paragraph lines without consuming a child', () => {
+            const content = '- [ ] Task\n    - ==Highlighted==\n      second line\n\n    paragraph\n    - [ ] Child\n        - child only';
+            expect(wrapper.extractBodyFromFile(content,0)).toBe('==Highlighted==\n  second line\n\nparagraph');
+        });
+
         it('should stop at non-indented line', () => {
             const content = '- [ ] Task\n    - Note one\nNot a note\n    - Not included';
             expect(wrapper.extractBodyFromFile(content, 0)).toBe('Note one');
@@ -753,6 +854,48 @@ More content`;
         it('should handle task in middle of file', () => {
             const content = '# Header\n- [ ] First task\n- [ ] Target task\n    - Note for target\n- [ ] Other task';
             expect(wrapper.extractBodyFromFile(content, 2)).toBe('Note for target');
+        });
+    });
+
+    describe('subtask hierarchy', () => {
+        it('reads notes without absorbing child checkboxes or sibling notes', () => {
+            const content = '- [ ] Parent\n\t- Note\n\t- [ ] Child\n\t\t- Child note\n\t- [ ] Sibling';
+            expect(wrapper.extractBodyFromFile(content, 0)).toBe('Note');
+            expect(wrapper.extractBodyFromFile(content, 2)).toBe('Child note');
+        });
+
+        it('keeps child and grandchild when editing an indented parent', async () => {
+            jest.clearAllMocks();
+            const file = new MockTFile('test.md');
+            const task = createMockTask({id: 'child', originalMarkdown: '\t- [ ] Old 🆔 child'});
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(file);
+            mockApp.vault.read.mockResolvedValue('- [ ] Parent\n\t- [ ] Old 🆔 child\n\t\t- Note\n\t\t- [ ] Grandchild\n\t- [ ] Sibling');
+            await wrapper.updateTaskInVault(task, '- [ ] Edited 🆔 child\n    - New note');
+            expect(mockApp.vault.modify).toHaveBeenCalledWith(file,
+                '- [ ] Parent\n\t- [ ] Edited 🆔 child\n\t    - New note\n\t\t- [ ] Grandchild\n\t- [ ] Sibling');
+        });
+
+        it('moves a subtree between parents and then outdents without moving siblings', async () => {
+            jest.clearAllMocks();
+            const file = new MockTFile('test.md');
+            let content = '- [ ] A 🆔 a\n    - [ ] Child 🆔 child\n        - [ ] Grandchild\n    - [ ] Sibling\n- [ ] B 🆔 b';
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(file);
+            mockApp.vault.read.mockImplementation(() => Promise.resolve(content));
+            mockApp.vault.modify.mockImplementation((_file: unknown, value: string) => { content = value; return Promise.resolve(); });
+            const child = createMockTask({id: 'child', originalMarkdown: '    - [ ] Child 🆔 child'});
+            const parent = createMockTask({id: 'b', originalMarkdown: '- [ ] B 🆔 b'});
+            await wrapper.reparentTaskInVault(child, parent);
+            expect(content).toBe('- [ ] A 🆔 a\n    - [ ] Sibling\n- [ ] B 🆔 b\n    - [ ] Child 🆔 child\n        - [ ] Grandchild');
+            await wrapper.reparentTaskInVault(child, null);
+            expect(content).toBe('- [ ] A 🆔 a\n    - [ ] Sibling\n- [ ] B 🆔 b\n- [ ] Child 🆔 child\n    - [ ] Grandchild');
+        });
+
+        it('inherits eligibility through a dependency in another note', () => {
+            const parent = createMockTask({id: 'a', tags: ['#sync']});
+            const child = createMockTask({id: 'b', dependsOn: ['a'], taskLocation: {path: 'other.md'}});
+            const outside = createMockTask({id: 'c', dependsOn: ['missing']});
+            expect(wrapper.filterByTag([{task: parent, body: ''}, {task: child, body: ''}, {task: outside, body: ''}], 'sync')
+                .map(input => input.task.id)).toEqual(['a', 'b']);
         });
     });
 
@@ -955,3 +1098,140 @@ More content`;
 });
 
 
+
+describe('Abyss native entry and project write guards',()=>{
+    const comment=(value:string)=>({name:'comment',type:'text' as const,value});
+    const before=[comment('Old')],after=[comment('New')];
+    const raw='- [ ] Review 🆔 entry-1';
+    const make=()=> {
+        const task=createMockTask({id:'entry-1',abyssSource:true,abyssProjection:before,originalMarkdown:raw,taskLocation:{path:'test.md',_lineNumber:0}});
+        const wrapper=new ObsidianTasksWrapper(mockApp as unknown as App,'abyss',true);
+        const updated={...task,abyssProjection:after};
+        const source={listConsistent:(assemble:(items:ObsidianTask[])=>Promise<unknown>)=>assemble([task]),list:jest.fn().mockResolvedValue([updated]),projectDestination:jest.fn().mockResolvedValue('test.md'),applyProject:jest.fn().mockResolvedValue(updated),setDescription:jest.fn().mockResolvedValue(updated)};
+        (wrapper as unknown as {abyss:typeof source}).abyss=source;
+        mockApp.vault.getAbstractFileByPath.mockReturnValue(new MockTFile('test.md'));
+        const content=raw+'\n    - Old\n    - [ ] Child\n        - untouched';
+        mockApp.vault.read.mockResolvedValue(content);
+        let written='';
+        mockApp.vault.process.mockImplementation((_file:unknown,edit:(s:string)=>string)=>{written=edit(content);return Promise.resolve(written);});
+        return {wrapper,task,updated,source,content,written:()=>written};
+    };
+    it('patches only direct entries and retries a transient provider read',async()=>{
+        const f=make();
+        await f.wrapper.getAllTasksWithBody();
+        f.source.list.mockRejectedValueOnce(new Error('INCOMPLETE_READ'));
+        await expect(f.wrapper.applyAbyssNativeEntries(f.task,before,after)).resolves.toEqual(f.updated);
+        expect(f.written()).toBe(raw+'\n    - New\n    - [ ] Child\n        - untouched');
+        expect(f.source.list).toHaveBeenCalledTimes(2);
+    });
+    it('does not touch an unchanged entry or a task lacking stable identity',async()=>{
+        const f=make();
+        await expect(f.wrapper.applyAbyssNativeEntries(f.task,before,before)).resolves.toBe(f.task);
+        await expect(f.wrapper.applyAbyssNativeEntries({...f.task,id:''},before,after)).rejects.toThrow('stable task ID');
+        expect(f.source.list).not.toHaveBeenCalled();
+    });
+    it('rejects missing files, duplicate identities, and changed direct metadata',async()=>{
+        const f=make();
+        await f.wrapper.getAllTasksWithBody();
+        mockApp.vault.getAbstractFileByPath.mockReturnValueOnce(null);
+        await expect(f.wrapper.applyAbyssNativeEntries(f.task,before,after)).rejects.toThrow('source file missing');
+        mockApp.vault.process.mockImplementationOnce((_file:unknown,edit:(s:string)=>string)=>Promise.resolve(edit(f.content+'\n'+raw)));
+        await expect(f.wrapper.applyAbyssNativeEntries(f.task,before,after)).rejects.toThrow('Ambiguous');
+        mockApp.vault.process.mockImplementationOnce((_file:unknown,edit:(s:string)=>string)=>Promise.resolve(edit(f.content.replace('Old','Concurrent edit'))));
+        await expect(f.wrapper.applyAbyssNativeEntries(f.task,before,after)).rejects.toThrow('snapshot');
+        expect(f.source.list).not.toHaveBeenCalled();
+    });
+    it('rejects unverifiable readback without repeating the write',async()=>{
+        const f=make();
+        await f.wrapper.getAllTasksWithBody();
+        f.source.list.mockResolvedValue([f.task]);
+        mockApp.vault.process.mockClear();
+        await expect(f.wrapper.applyAbyssNativeEntries(f.task,before,after)).rejects.toThrow('readback differs');
+        expect(mockApp.vault.process).toHaveBeenCalledTimes(1);
+    });
+    it('checks project existence and delegates native edits only when active',async()=>{
+        const f=make();
+        expect(f.wrapper.allowsAbyssProjectImport()).toBe(true);
+        await expect(f.wrapper.abyssProjectDestination([])).resolves.toBe('test.md');
+        await expect(f.wrapper.applyAbyssProject(f.task,[],[])).resolves.toEqual(f.updated);
+        await expect(f.wrapper.setAbyssDescription(f.task,'body')).resolves.toEqual(f.updated);
+        mockApp.vault.getAbstractFileByPath.mockReturnValueOnce(null);
+        await expect(f.wrapper.abyssProjectDestination([])).rejects.toThrow('note missing');
+        const inactive=new ObsidianTasksWrapper(mockApp as unknown as App);
+        expect(inactive.allowsAbyssProjectImport()).toBe(false);
+        await expect(inactive.abyssProjectDestination([])).rejects.toThrow('not active');
+        await expect(inactive.applyAbyssProject(f.task,[],[])).rejects.toThrow('not active');
+        await expect(inactive.setAbyssDescription(f.task,'body')).rejects.toThrow('not active');
+        await expect(inactive.applyAbyssNativeEntries(f.task,before,after)).rejects.toThrow('not active');
+    });
+});
+
+describe('referenced context privacy and missing targets',()=>{
+    test('omits uncached YAML and does not expand nested embeds',async()=>{
+        const file=new MockTFile('Context.md');file.extension='md';
+        const app={vault:{getName:()=> 'Test vault',cachedRead:jest.fn().mockResolvedValue('---\nsecret: hidden\n---\nVisible\n![[Nested]]'),getAbstractFileByPath:()=>null},metadataCache:{getFirstLinkpathDest:jest.fn((path:string)=>path==='Context'?file:null),getFileCache:()=>null}};
+        const wrapper=new ObsidianTasksWrapper(app as unknown as App);
+        const result=await wrapper.readLinkedContext('Task.md','![[Context]] ![[Missing]]');
+        expect(result).toContain('Visible');
+        expect(result).not.toContain('secret: hidden');
+        expect(result).toContain('Unavailable reference: Missing');
+        expect(app.vault.cachedRead).toHaveBeenCalledTimes(1);
+    });
+    test('does not export ambiguous or unclosed frontmatter',async()=>{
+        const file=new MockTFile('Context.md');file.extension='md';
+        const app={vault:{getName:()=> 'Test vault',cachedRead:jest.fn().mockResolvedValue('---\nsecret: hidden'),getAbstractFileByPath:()=>null},metadataCache:{getFirstLinkpathDest:()=>file,getFileCache:()=>null}};
+        const wrapper=new ObsidianTasksWrapper(app as unknown as App);
+        expect(await wrapper.readLinkedContext('Task.md','![[Context]]')).toBe('Unavailable reference: Context');
+    });
+});
+
+describe('linked context resolution and bounds',()=>{
+    const fileFor=(name:string,extension='md')=>{const file=new MockTFile(name+'.'+extension);file.extension=extension;return file;};
+    const context=fileFor('Folder/Context');
+    const self=fileFor('Task');
+    const image=fileFor('Image','png');
+    const line=(n:number)=>({line:n,col:0,offset:0});
+    const position=(start:number,end=start)=>({start:line(start),end:line(end)});
+    const headings=[{heading:'Top',level:1,position:position(0)},{heading:'Child',level:2,position:position(2)},{heading:'Next',level:1,position:position(4)},{heading:'Repeat',level:2,position:position(6)},{heading:'Repeat',level:2,position:position(8)}];
+    function makeWrapper(source='# Top\nVisible\n## Child\nNested text\n# Next\nOther\n## Repeat\nFirst\n## Repeat\nSecond',cache:unknown={headings,blocks:{block:{position:position(1,3)}}}){
+        const app={vault:{getName:()=> 'Vault name',cachedRead:jest.fn().mockResolvedValue(source),getAbstractFileByPath:jest.fn().mockReturnValue(self)},metadataCache:{getFirstLinkpathDest:jest.fn((path:string)=>path==='Context'?context:path==='Image'?image:null),getFileCache:jest.fn().mockReturnValue(cache)}};
+        return {wrapper:new ObsidianTasksWrapper(app as unknown as App),app};
+    }
+    test('resolves heading, block, same-file references and native/HTTPS links',async()=>{
+        const {wrapper,app}=makeWrapper();
+        expect(wrapper.resolveWikiLink('Task.md','Context#Top')).toContain('file=Folder%2FContext.md%23Top');
+        expect(wrapper.resolveWikiLink('Task.md','#^block','https')).toContain('https://obsid.net/');
+        expect(wrapper.resolveWikiLink('Task.md','Missing')).toBeUndefined();
+        const result=await wrapper.readLinkedContext('Task.md','![[Context#Top]] ![[Context#^block]] ![[#Child]]');
+        expect(result).toContain('Reference: Context#Top\n# Top\nVisible\n## Child\nNested text');
+        expect(result).not.toContain('# Next');
+        expect(result).toContain('Reference: Context#^block\nVisible\n## Child\nNested text');
+        expect(result).toContain('Reference: #Child\n## Child\nNested text');
+        expect(app.vault.getAbstractFileByPath).toHaveBeenCalledWith('Task.md');
+    });
+    test('rejects ambiguous headings, missing blocks and binary files',async()=>{
+        const {wrapper,app}=makeWrapper();
+        const result=await wrapper.readLinkedContext('Task.md','![[Context#Repeat]] ![[Context#Missing]] ![[Context#^missing]] ![[Image]]');
+        for(const target of ['Context#Repeat','Context#Missing','Context#^missing','Image'])expect(result).toContain('Unavailable reference: '+target);
+        expect(app.vault.cachedRead).toHaveBeenCalledTimes(3);
+    });
+    test('includes final heading to end of file',async()=>{
+        const {wrapper}=makeWrapper('# Last\nEnd',{headings:[{heading:'Last',level:1,position:position(0)}]});
+        expect(await wrapper.readLinkedContext('Task.md','![[Context#Last]]')).toContain('# Last\nEnd');
+    });
+    test('honors indexed frontmatter and no-context default',async()=>{
+        const {wrapper}=makeWrapper('---\nsecret: value\n---\nPublic',{frontmatterPosition:position(0,2)});
+        expect(await wrapper.readLinkedContext('Task.md','No embed')).toBe('');
+        expect(await wrapper.readLinkedContext('Task.md','![[Context]]')).toBe('Reference: Context\nPublic');
+    });
+    test('caps expansion and number of references',async()=>{
+        const {wrapper}=makeWrapper('x'.repeat(35000),{});
+        const result=await wrapper.readLinkedContext('Task.md','![[Context]] ![[Context#Later]]');
+        expect(result).toContain('[Context truncated]');
+        expect(result.length).toBeLessThan(32100);
+        const tooMany=Array.from({length:10},(_,i)=>'![[Missing'+i+']]').join(' ');
+        const unavailable=await wrapper.readLinkedContext('Task.md',tooMany);
+        expect(unavailable).toContain('[Additional references omitted]');
+        expect(unavailable).not.toContain('Missing8');
+    });
+});

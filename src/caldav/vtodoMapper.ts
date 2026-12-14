@@ -1,3 +1,4 @@
+import { buildLinkedDescription, stripGeneratedLinks, readCalendarLink, planObsidianLink, ObsidianLinkFormat } from '../utils/obsidianDescriptionLink';
 /**
  * Represents a CalDAV calendar object (VTODO)
  */
@@ -8,6 +9,15 @@ export interface CalendarObject {
 }
 
 import ICAL from 'ical.js';
+import { encodeAlarm, decodeAlarm, type AlarmSpec } from '../utils/reminders';
+import { appendCommentBlock, commentBlock, commentsOnly, mergeCommentReadback, readCommentCopies } from '../utils/commentPlacement';
+import { appendLinkedContext, splitLinkedContext } from '../utils/linkedContext';
+import { wireStart, wireClock } from '../sync/wireProjection';
+import { planStatusWrite, statusFromVTODO } from './statusPlan';
+import { projectionSignature, interoperableProjection, type AbyssWireProperty } from '../tasks/abyssProjection';
+import { nativeEntries, nativeEntryKey, syncProjectionEntries } from '../tasks/abyssInbound';
+import { projectEntries } from '../tasks/abyssProjects';
+import { referenceEntries } from '../tasks/abyssReferences';
 import { CommonTask } from '../sync/types';
 import { extractInlineTags, stripInlineTags } from '../utils/inlineTags';
 
@@ -36,6 +46,10 @@ const RECUR_DESIGN = (ICAL.design.icalendar.value as Record<string, RecurValueDe
  * component — never from a sibling VTIMEZONE or a nested VALARM.
  */
 export class VTODOMapper {
+  private linkFormat: ObsidianLinkFormat = 'raw';
+  setLinkFormat(format: ObsidianLinkFormat): void { this.linkFormat = format; }
+  private extendedFields = false;
+  setExtendedFields(enabled: boolean): void { this.extendedFields = enabled; }
   /**
    * Convert a CommonTask to a VTODO iCalendar string.
    *
@@ -44,7 +58,7 @@ export class VTODOMapper {
    * @param existingData The untouched server VTODO body on the update/complete
    *   path. When present the plugin mutates only its own properties on the
    *   parsed component tree and lets every foreign property and sub-component
-   *   (VALARM, RELATED-TO, X-*, VTIMEZONE, …) pass through verbatim. When
+   *   (VALARM, non-parent RELATED-TO, X-*, VTIMEZONE, …) pass through verbatim. When
    *   absent a fresh VTODO is built from scratch.
    * @returns VTODO iCalendar string
    */
@@ -85,8 +99,8 @@ export class VTODOMapper {
   /**
    * Set every plugin-owned property on the VTODO component. On the update path
    * (`isUpdate`) the server's value is preserved for the few properties the
-   * plugin can't fully own: STATUS while the task is still open, PERCENT-COMPLETE
-   * while it isn't completing, and the time-of-day/TZID of DUE and DTSTART.
+   * plugin can't fully own: an already-open STATUS and PERCENT-COMPLETE on
+   * metadata edits, and the time-of-day/TZID of DUE and DTSTART.
    */
   private applyOwnedProperties(vtodo: ICAL.Component, task: Omit<CommonTask, 'uid'>, isUpdate: boolean): void {
     const now = ICAL.Time.fromJSDate(new Date(), true);
@@ -94,25 +108,225 @@ export class VTODOMapper {
     vtodo.updatePropertyWithValue('last-modified', now);
     vtodo.updatePropertyWithValue('summary', task.title);
 
-    this.setOrRemove(vtodo, 'description', this.buildDescription(task.body, task.obsidianUrl));
-
-    // Obsidian vault link. When set, this plugin owns the URL property — any
-    // value previously set by another CalDAV client is overwritten. When unset
-    // the plugin isn't managing URL, so a foreign URL is left untouched.
-    if (task.obsidianUrl) {
-      vtodo.updatePropertyWithValue('url', task.obsidianUrl);
+    const projectedBody = appendCommentBlock(appendLinkedContext(task.body,task.linkedContext),task.commentPlacement?commentBlock(task.abyssProjection,task.commentPlacement):'');
+    const placement = task.obsidianLinkPlacement ?? (task.obsidianUrl ? 'both' : undefined);
+    const format = task.obsidianLinkFormat ?? this.linkFormat;
+    if (placement !== undefined) {
+      const current = readCalendarLink(this.stringValue(vtodo,'description'), this.stringValue(vtodo,'url') || undefined);
+      const plan = planObsidianLink({url:task.obsidianUrl, sourceUrl:task.obsidianSourceUrl, previousUrl:task.previousObsidianUrl, placement, format}, current);
+      this.setOrRemove(vtodo, 'description', buildLinkedDescription(projectedBody, plan.descriptionUrl, format));
+      if (plan.changeUrl) this.setOrRemove(vtodo, 'url', plan.url ?? '');
+    } else {
+      this.setOrRemove(vtodo, 'description', this.buildDescription(projectedBody, task.obsidianUrl));
     }
 
+    // Retire only our known pre-release scalar properties on a normal Abyss write.
+    // No compatibility read or automatic calendar-wide migration is needed.
+    if (this.extendedFields || task.abyssStartDate !== undefined) {
+      for (const name of ['x-obsidian-status-symbol','x-obsidian-dtstart-role','x-obsidian-scheduled-date','x-obsidian-time','x-obsidian-cancelled-date','x-obsidian-duration','x-obsidian-estimate-managed','x-obsidian-on-completion','x-obsidian-on-completion-explicit','x-obsidian-recurrence-when-done']) vtodo.removeAllProperties(name);
+    }
     this.applyStatus(vtodo, task.status, isUpdate);
-    // DUE and DTSTART carry the plugin's date-only values; DTSTART is the
-    // scheduled date (⏳) that CalDAV clients plan by. The start date (🛫) has
-    // no CalDAV counterpart and never syncs.
-    this.applyDate(vtodo, 'due', task.dueDate);
-    this.applyDate(vtodo, 'dtstart', task.scheduledDate);
-    this.applyCompletion(vtodo, task.completedDate);
+    const properties = task.commentPlacement==='description'?task.abyssProjection?.filter(p=>p.name!=='comment'):task.abyssProjection;
+    this.applyProjection(vtodo,properties,task.managedProjectionBefore,task.abyssProjectImport===true);
+    // DTSTART is the standard earliest-start anchor. A separate planned date
+    // and an unanchored/ambiguous wall clock remain native task metadata.
+    const dtstart = wireStart(task);
+    const clock = task.timeOfDay === undefined ? undefined : wireClock(task);
+    const singleAnchor = !!dtstart !== !!task.dueDate;
+    // RFC 5545 requires DTSTART and DUE to use the same value type.
+    // Preserve an existing valid date-time pair; when adding a second
+    // date-only anchor do not invent its clock or emit a mixed-type pair.
+    const oldStart = vtodo.getFirstPropertyValue('dtstart');
+    const oldDue = vtodo.getFirstPropertyValue('due');
+    const existingPair = oldStart instanceof ICAL.Time && oldDue instanceof ICAL.Time && oldStart.isDate === oldDue.isDate;
+    const dateOnlyPair = (this.extendedFields || task.abyssStartDate !== undefined) && !!dtstart && !!task.dueDate && !existingPair;
+    this.applyDate(vtodo,'due',task.dueDate,singleAnchor && !dtstart ? clock : dateOnlyPair ? null : undefined);
+    this.applyDate(vtodo,'dtstart',dtstart,singleAnchor && !!dtstart ? clock : dateOnlyPair ? null : undefined);
+    if (task.createdDate !== undefined) this.applyCreatedDate(vtodo, task.createdDate);
+    // DUE and DURATION are mutually exclusive; an independent duration without
+    // DTSTART is valid under RFC 10051 and must not be removed as an estimate.
+    if (task.dueDate) vtodo.removeAllProperties('duration');
+    if (task.durationMinutes !== undefined) {
+      // RFC 10051: effort is not a deadline window. DURATION is never read as an estimate.
+      vtodo.removeAllProperties('estimated-duration');
+      if (task.durationMinutes && task.durationMinutes > 0) {
+        // ical.js versions predating RFC 10051 treat this property as unknown.
+        // Its canonical wire value is a duration, not a quoted/text-escaped field.
+        vtodo.updatePropertyWithValue('estimated-duration', ICAL.Duration.fromSeconds(task.durationMinutes * 60).toString());
+      }
+    }
+    this.applyReminders(vtodo,task.reminders,task.managedRemindersBefore,task.title);
+    this.applyCompletion(vtodo, task.status === 'DONE' ? task.completedDate : null);
     vtodo.updatePropertyWithValue('priority', this.mapPriorityToVTODO(task.priority));
-    this.applyRecurrence(vtodo, task.recurrenceRule);
+    // Completion-relative recurrence belongs to the source provider. A standard
+    // RRULE advances from its calendar anchor, not the actual completion day.
+    this.applyRecurrence(vtodo, task.recurrenceWhenDone ? '' : task.recurrenceRule);
     this.applyCategories(vtodo, task.tags);
+    this.applyParent(vtodo, task.parentUid);
+    this.applyDependencies(vtodo, task.dependencyUids, task.managedDependencyIds);
+  }
+
+  /** Read standard DISPLAY alarms only when their semantics can be represented.
+   * Other actions, unknown parameters and richer metadata remain server-owned. */
+  private supportedAlarm(alarm:ICAL.Component):string|undefined {
+    if(String(alarm.getFirstPropertyValue('action')).toUpperCase()!=='DISPLAY')return undefined;
+    if(alarm.getAllProperties().some(p=>!['action','trigger','description','repeat','duration'].includes(p.name)))return undefined;
+    const triggerProperty=alarm.getFirstProperty('trigger');
+    const trigger=triggerProperty?.getFirstValue();
+    if(!triggerProperty||Object.keys(triggerProperty.jCal[1] as object).some(k=>k!=='related'))return undefined;
+    let spec:AlarmSpec;
+    if(trigger instanceof ICAL.Time&&!trigger.isDate&&trigger.toString().endsWith('Z')){
+      spec={at:trigger.toJSDate().toISOString()};
+    }else if(trigger instanceof ICAL.Duration){
+      const related=String(triggerProperty.getParameter('related')??'START').toUpperCase();
+      if(related!=='START'&&related!=='END')return undefined;
+      spec={relative:related==='END'?'due':'start',seconds:trigger.toSeconds()};
+    }else return undefined;
+    const repeat=alarm.getFirstPropertyValue('repeat'),duration=alarm.getFirstPropertyValue('duration');
+    if(repeat!==null||duration!==null){
+      if(typeof repeat!=='number'||!Number.isSafeInteger(repeat)||repeat<=0||!(duration instanceof ICAL.Duration)||duration.toSeconds()<=0)return undefined;
+      spec.repeat=repeat;spec.interval=duration.toSeconds();
+    }
+    return encodeAlarm(spec);
+  }
+
+  private readReminders(component:ICAL.Component):string[]{
+    return [...new Set(component.getAllSubcomponents('valarm').map(a=>this.supportedAlarm(a)).filter((v):v is string=>!!v))].sort();
+  }
+
+  private applyReminders(component:ICAL.Component, desired:string[]|undefined, baseline:string[]|undefined, title:string):void{
+    if(desired===undefined&&baseline===undefined)return;
+    const wanted=new Set(desired??[]);
+    const prior=new Set(baseline??[]);
+    const present=new Set<string>();
+    for(const alarm of component.getAllSubcomponents('valarm')){
+      const value=this.supportedAlarm(alarm);
+      if(!value)continue;
+      if(prior.has(value)&&!wanted.has(value)) component.removeSubcomponent(alarm);
+      else present.add(value);
+    }
+    for(const value of wanted){
+      if(present.has(value))continue;
+      const spec=decodeAlarm(value);
+      if(!spec)throw new Error('Invalid reminder: '+value);
+      const alarm=new ICAL.Component('valarm');
+      alarm.updatePropertyWithValue('action','DISPLAY');
+      const trigger=new ICAL.Property('trigger');
+      if('at' in spec){
+        trigger.resetType('date-time');
+        trigger.setValue(ICAL.Time.fromJSDate(new Date(spec.at),true));
+      }else{
+        const start=component.getFirstPropertyValue('dtstart');
+        const end=component.getFirstPropertyValue('due');
+        if(spec.relative==='start'&&!start)throw new Error('Relative start reminder requires DTSTART');
+        if(spec.relative==='due'&&!end&&!(start&&component.getFirstPropertyValue('duration')))throw new Error('Relative due reminder requires DUE or DTSTART with DURATION');
+        trigger.resetType('duration');
+        trigger.setParameter('related',spec.relative==='due'?'END':'START');
+        trigger.setValue(ICAL.Duration.fromSeconds(spec.seconds));
+      }
+      alarm.addProperty(trigger);
+      alarm.updatePropertyWithValue('description',title);
+      if(spec.repeat&&spec.interval){
+        alarm.updatePropertyWithValue('repeat',spec.repeat);
+        alarm.updatePropertyWithValue('duration',ICAL.Duration.fromSeconds(spec.interval));
+      }
+      component.addSubcomponent(alarm);
+    }
+  }
+
+  private isDependency(property: ICAL.Property): boolean {
+    return String(property.getParameter('reltype')).toUpperCase() === 'DEPENDS-ON' && property.type !== 'uri';
+  }
+
+  private extractDependencies(vtodo: ICAL.Component): string[] {
+    return [...new Set(vtodo.getAllProperties('related-to').filter(p=>this.isDependency(p)).map(p=>p.getFirstValue()).filter((value): value is string=>typeof value==='string' && !!value))];
+  }
+
+  private applyDependencies(vtodo: ICAL.Component, ids?: string[], managed?: string[]): void {
+    if (ids === undefined) return;
+    const known = new Set([...(managed ?? []), ...ids]);
+    for (const property of vtodo.getAllProperties('related-to')) {
+      if (!this.isDependency(property)) continue;
+      const value = property.getFirstValue();
+      if ((typeof value === 'string' && known.has(value)) || property.getParameter('x-obsidian-managed') === 'TRUE') vtodo.removeProperty(property);
+    }
+    for (const id of new Set(ids)) {
+      const property = new ICAL.Property('related-to',vtodo);
+      property.setParameter('reltype','DEPENDS-ON');
+      property.setParameter('x-obsidian-managed','TRUE');
+      property.setValue(id);
+      vtodo.addProperty(property);
+    }
+  }
+
+  /** Undefined leaves a foreign parent untouched; null explicitly detaches. */
+  private applyParent(vtodo: ICAL.Component, parentUid: string | null | undefined): void {
+    if (parentUid === undefined) return;
+    for (const property of vtodo.getAllProperties('related-to')) {
+      if (this.isParentRelation(property)) vtodo.removeProperty(property);
+    }
+    if (parentUid) {
+      const property = new ICAL.Property('related-to', vtodo);
+      property.setParameter('reltype', 'PARENT');
+      property.setValue(parentUid);
+      vtodo.addProperty(property);
+    }
+  }
+
+  private isParentRelation(property: ICAL.Property): boolean {
+    const relation = property.getParameter('reltype');
+    return !relation || String(relation).toUpperCase() === 'PARENT';
+  }
+
+  private extractParent(vtodo: ICAL.Component): string | undefined {
+    const parent = vtodo.getAllProperties('related-to').find(p => this.isParentRelation(p));
+    const value = parent?.getFirstValue();
+    return typeof value === 'string' && value ? value : undefined;
+  }
+
+  private projectionNames = ['comment','link','attach','refid','x-obsidian-time-entry','x-obsidian-tracked-ms','x-obsidian-project'];
+  private projectionValue(name:string,p:ICAL.Property):AbyssWireProperty {
+    let value=String(p.getFirstValue());
+    // Older ical.js versions do not know X-property defaults. Accept a
+    // standards-escaped TEXT payload when it arrived as unknown, without
+    // changing ordinary literal text or blindly stripping backslashes.
+    if(name==='x-obsidian-time-entry'||name==='x-obsidian-project'){
+      try{JSON.parse(value);}catch{
+        if(p.type!=='text'){
+          const design=(ICAL.design.icalendar.value as Record<string,{fromICAL?:(s:string)=>string}>).text;
+          const decoded=design.fromICAL?.(value)??value;
+          try{JSON.parse(decoded);value=decoded;}catch{/* preserve malformed foreign data */}
+        }
+      }
+    }
+    return {name,type:name==='link'||name==='attach'?'uri':'text',value,...(p.getParameter('x-obsidian-timestamp')?{timestamp:String(p.getParameter('x-obsidian-timestamp'))}:{})};
+  }
+  private applyProjection(vtodo: ICAL.Component, values?: AbyssWireProperty[], baseline?: AbyssWireProperty[], projectImport=false): void {
+    if(values===undefined)return;
+    // Unmarked native values are adopted only after a successful baseline.
+    // Unknown or unrelated foreign values/parameters remain untouched.
+    const remaining=interoperableProjection(values);
+    const previous=[...syncProjectionEntries(baseline===undefined?undefined:interoperableProjection(baseline)),...(projectImport?projectEntries(baseline):[])];
+    for(const name of this.projectionNames) for(const prop of vtodo.getAllProperties(name)) {
+      if(prop.getParameter('x-obsidian-managed')==='TRUE'){vtodo.removeProperty(prop);continue;}
+      if(name==='x-obsidian-time-entry'||name==='x-obsidian-tracked-ms')continue;
+      const value=this.projectionValue(name,prop);
+      const signature=nativeEntries([value]).length?nativeEntryKey(value):projectionSignature([value]);
+      const desired=remaining.findIndex(p=>(nativeEntries([p]).length?nativeEntryKey(p):projectionSignature([p]))===signature);
+      if(desired>=0){remaining.splice(desired,1);continue;}
+      const owned=previous.findIndex(p=>(nativeEntries([p]).length?nativeEntryKey(p):projectionSignature([p]))===signature);
+      if(owned>=0){previous.splice(owned,1);vtodo.removeProperty(prop);}
+    }
+    for(const value of remaining) {
+      if(!this.projectionNames.includes(value.name))continue;
+      const params:Record<string,string>={'x-obsidian-managed':'TRUE'};
+      if(value.timestamp)params['x-obsidian-timestamp']=value.timestamp;
+      vtodo.addProperty(new ICAL.Property([value.name,params,value.type,value.value],vtodo));
+    }
+  }
+  private readProjection(vtodo: ICAL.Component): AbyssWireProperty[] {
+    const project=projectEntries(['refid','x-obsidian-project'].flatMap(name=>vtodo.getAllProperties(name).map(p=>this.projectionValue(name,p))));
+    return this.projectionNames.flatMap(name=>vtodo.getAllProperties(name).filter(p=>name==='comment'||name==='x-obsidian-time-entry'||referenceEntries([this.projectionValue(name,p)]).length>0||project.some(x=>projectionSignature([x])===projectionSignature([this.projectionValue(name,p)]))||p.getParameter('x-obsidian-managed')==='TRUE').map(p=>this.projectionValue(name,p)));
   }
 
   private setOrRemove(vtodo: ICAL.Component, name: string, value: string): void {
@@ -123,16 +337,14 @@ export class VTODOMapper {
     }
   }
 
-  /**
-   * An open task (TODO) never overwrites the server's STATUS on update:
-   * obsidian-tasks has no in-progress checkbox, so IN-PROCESS is kept as-is
-   * and NEEDS-ACTION passes through. Only terminal states are written
-   * (DONE→COMPLETED, CANCELLED→CANCELLED). A fresh VTODO always states TODO as
-   * NEEDS-ACTION since there is nothing to preserve.
-   */
+  /** Apply the shared status transition; preserve foreign open progress. */
   private applyStatus(vtodo: ICAL.Component, status: CommonTask['status'], isUpdate: boolean): void {
-    if (isUpdate && status === 'TODO') return;
-    vtodo.updatePropertyWithValue('status', this.mapStatusToVTODO(status));
+    const rawProgress = vtodo.getFirstPropertyValue('percent-complete');
+    const plan = planStatusWrite(this.stringValue(vtodo, 'status'), status, isUpdate, this.extendedFields, typeof rawProgress === 'number' ? rawProgress : null);
+    if (plan.status !== undefined) vtodo.updatePropertyWithValue('status', plan.status);
+    if (plan.resetProgress) vtodo.removeAllProperties('percent-complete');
+    if (plan.progress !== undefined) vtodo.updatePropertyWithValue('percent-complete', plan.progress);
+    if (status === 'DONE') vtodo.updatePropertyWithValue('percent-complete', 100);
   }
 
   /**
@@ -143,7 +355,7 @@ export class VTODOMapper {
    * VTIMEZONE rule's DTSTART cannot be picked up. A date-only or absent existing
    * value is written as VALUE=DATE; removing the date removes the property.
    */
-  private applyDate(vtodo: ICAL.Component, name: string, date: string | null): void {
+  private applyDate(vtodo: ICAL.Component, name: string, date: string | null, clock?: string | null): void {
     if (!date) {
       vtodo.removeAllProperties(name);
       return;
@@ -151,17 +363,30 @@ export class VTODOMapper {
 
     const existing = vtodo.getFirstProperty(name);
     const existingTime = existing?.getFirstValue();
+    if (clock === null) {
+      vtodo.removeAllProperties(name);
+      vtodo.updatePropertyWithValue(name, this.toDateValue(date));
+      return;
+    }
     if (existing && existingTime instanceof ICAL.Time && !existingTime.isDate) {
       const [year, month, day] = date.split('-').map(Number);
       existingTime.year = year;
       existingTime.month = month;
       existingTime.day = day;
+      if (clock) {
+        const [hour, minute] = clock.split(':').map(Number);
+        existingTime.hour = hour; existingTime.minute = minute; existingTime.second = 0;
+      }
       existing.setValue(existingTime);
       return;
     }
 
     vtodo.removeAllProperties(name);
-    vtodo.updatePropertyWithValue(name, this.toDateValue(date));
+    if (clock) {
+      const [year, month, day] = date.split('-').map(Number);
+      const [hour, minute] = clock.split(':').map(Number);
+      vtodo.updatePropertyWithValue(name, ICAL.Time.fromData({year, month, day, hour, minute, second: 0, isDate: false}));
+    } else vtodo.updatePropertyWithValue(name, this.toDateValue(date));
   }
 
   /**
@@ -209,18 +434,34 @@ export class VTODOMapper {
     // clients) move into tags[], so corrupted tasks heal instead of gaining
     // a duplicate tag on every sync — issue #114.
     const summary = this.stringValue(component, 'summary');
+    const rawDescription=this.stripObsidianLinks(this.stringValue(component,'description'));
+    const properties=this.extendedFields?interoperableProjection(this.readProjection(component)):[];
+    const owned=this.extendedFields?component.getAllProperties('comment').filter(p=>p.getParameter('x-obsidian-managed')==='TRUE').map(p=>this.projectionValue('comment',p)):[];
+    const comments=this.extendedFields?readCommentCopies(rawDescription,commentsOnly(properties),owned):{body:rawDescription,readback:{rawBody:rawDescription,block:'',entries:[],fieldEntries:[],mirror:false}};
+    const description=splitLinkedContext(this.extendedFields?comments.body:rawDescription);
+    const commentReadback=comments.readback;
+    const parentUid = this.extractParent(component);
+    const rawProgress=component.getFirstPropertyValue('percent-complete');
+    const progress=typeof rawProgress==='number'?rawProgress:null;
+    const wireStatus=this.stringValue(component,'status');
 
     return {
       title: stripInlineTags(summary) || 'Untitled Task',
-      status: this.mapStatusFromVTODO(this.stringValue(component, 'status') || 'NEEDS-ACTION') as CommonTask['status'],
+      status: statusFromVTODO(wireStatus, this.extendedFields,progress),
       dueDate: this.extractDate(component, 'due'),
-      scheduledDate: this.extractDate(component, 'dtstart'),
+      scheduledDate: this.extendedFields ? null : this.extractDate(component, 'dtstart'),
       startDate: null,
       completedDate: this.extractDateTime(component, 'completed'),
       priority: this.mapPriorityFromVTODO(this.stringValue(component, 'priority') || '0') as CommonTask['priority'],
       recurrenceRule: this.extractRecurrence(component),
       tags: this.dedupeTags([...this.extractCategories(component), ...extractInlineTags(summary)]),
-      body: this.stripObsidianLinks(this.stringValue(component, 'description')),
+      body: description.body,
+      ...(this.readReminders(component).length?{reminders:this.readReminders(component)}:{}),
+      ...(description.context===undefined?{}:{linkedContext:description.context}),
+      calendarLink: readCalendarLink(this.stringValue(component,'description'), this.stringValue(component,'url') || undefined),
+      ...(progress===null?{}:{percentComplete:progress}),
+      ...(this.extendedFields ? { abyssProjection:mergeCommentReadback(properties,commentReadback), commentReadback, legacyTimerProjection:['x-obsidian-time-entry','x-obsidian-tracked-ms'].some(name=>component.getAllProperties(name).some(p=>p.getParameter('x-obsidian-managed')==='TRUE')), ...this.readExtendedFields(component), recurrenceWhenDone: false, dependencyUids: this.extractDependencies(component), caldavDependencyIds: this.extractDependencies(component), abyssStartDate: this.extractDate(component, 'dtstart'), createdDate: this.localDateFromInstant(this.extractDateTime(component, 'created')) } : {}),
+      ...(parentUid ? { parentUid } : {}),
     };
   }
 
@@ -255,6 +496,34 @@ export class VTODOMapper {
   private stringValue(component: ICAL.Component, name: string): string {
     const value = component.getFirstPropertyValue(name);
     return value === null ? '' : String(value);
+  }
+
+  private readExtendedFields(component: ICAL.Component): {timeOfDay: string | null; durationMinutes: number | null} {
+    const date = component.getFirstPropertyValue('dtstart') ?? component.getFirstPropertyValue('due');
+    const estimate = component.getFirstPropertyValue('estimated-duration');
+    let minutes = 0;
+    if (estimate !== null) {
+      // Accept both typed duration values and raw strings from older ical.js.
+      try {
+        const value = estimate instanceof ICAL.Duration ? estimate : ICAL.Duration.fromString(String(estimate));
+        minutes = value.toSeconds() / 60;
+      } catch { /* malformed estimate is not a deadline */ }
+    }
+    const clock = date instanceof ICAL.Time && !date.isDate ? this.pad(date.hour, 2) + ':' + this.pad(date.minute, 2) : '';
+    return {timeOfDay: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock) ? clock : null, durationMinutes: Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null};
+  }
+
+  private localDateFromInstant(value: string | null): string | null {
+    if (!value) return null;
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return null;
+    return `${this.pad(date.getFullYear(), 4)}-${this.pad(date.getMonth()+1, 2)}-${this.pad(date.getDate(), 2)}`;
+  }
+
+  private applyCreatedDate(vtodo: ICAL.Component, value: string | null): void {
+    if (!value) { vtodo.removeAllProperties('created'); return; }
+    if (this.localDateFromInstant(this.extractDateTime(vtodo, 'created')) === value) return;
+    vtodo.updatePropertyWithValue('created', ICAL.Time.fromJSDate(this.toCompletedInstant(value), true));
   }
 
   /** A date-only ICAL.Time from a 'YYYY-MM-DD' string, emitted as VALUE=DATE. */
@@ -305,43 +574,6 @@ export class VTODOMapper {
    */
   private extractCategories(component: ICAL.Component): string[] {
     return component.getAllProperties('categories').flatMap((property) => property.getValues() as string[]);
-  }
-
-  /**
-   * Map Obsidian task status to VTODO status
-   */
-  private mapStatusToVTODO(status: string): string {
-    switch (status) {
-      case 'TODO':
-        return 'NEEDS-ACTION';
-      case 'DONE':
-        return 'COMPLETED';
-      case 'CANCELLED':
-        return 'CANCELLED';
-      default:
-        return 'NEEDS-ACTION';
-    }
-  }
-
-  /**
-   * Map VTODO status to Obsidian task status. IN-PROCESS maps to TODO because
-   * obsidian-tasks has no in-progress checkbox: mapping it to a distinct state
-   * created a permanent phantom diff that rewrote NEEDS-ACTION over the server's
-   * IN-PROCESS on every sync. The write path preserves IN-PROCESS instead.
-   */
-  private mapStatusFromVTODO(status: string): string {
-    switch (status) {
-      case 'NEEDS-ACTION':
-        return 'TODO';
-      case 'IN-PROCESS':
-        return 'TODO';
-      case 'COMPLETED':
-        return 'DONE';
-      case 'CANCELLED':
-        return 'CANCELLED';
-      default:
-        return 'TODO';
-    }
   }
 
   /**
@@ -409,15 +641,10 @@ export class VTODOMapper {
   }
 
   private buildDescription(body: string, obsidianUrl?: string): string {
-    if (!obsidianUrl && !body) return '';
-    if (!obsidianUrl) return body;
-    if (!body) return obsidianUrl;
-    return `${obsidianUrl}\n\n${body}`;
+    return buildLinkedDescription(body, obsidianUrl, this.linkFormat);
   }
 
   private stripObsidianLinks(body: string): string {
-    const lines = body.split('\n');
-    const filtered = lines.filter(line => !line.match(/^obsidian:\/\/open\?vault=/));
-    return filtered.join('\n').replace(/^\n+/, '');
+    return stripGeneratedLinks(body);
   }
 }

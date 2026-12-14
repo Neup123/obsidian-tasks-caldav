@@ -1,4 +1,5 @@
 import { CalDAVSettings, CalendarMapping, DEFAULT_CALDAV_SETTINGS } from '../types';
+import { normalizeCommentPlacement, normalizeCommentConflictPolicy } from './commentPlacement';
 
 /** The two reads settings loading needs from the host plugin. */
 export interface SettingsIO {
@@ -30,6 +31,15 @@ export async function loadSettingsFrom(io: SettingsIO): Promise<CalDAVSettings> 
 export function resolveSettings(loaded: unknown): CalDAVSettings {
   const data = isPlainObject(loaded) ? loaded : {};
   const settings = { ...DEFAULT_CALDAV_SETTINGS, ...data } as CalDAVSettings;
+  if (!['auto', 'tasks', 'abyss'].includes(settings.taskSource ?? '')) settings.taskSource = 'auto';
+  settings.commentPlacement = normalizeCommentPlacement(settings.commentPlacement);
+  settings.commentConflictPolicy = normalizeCommentConflictPolicy(settings.commentConflictPolicy);
+  if (settings.includeLinkedContext !== true) settings.includeLinkedContext = false;
+  if(settings.includeAbyssProjectFields!==true) delete settings.includeAbyssProjectFields;
+  if (!['markdown', 'plain', 'none'].includes(settings.notesCleaning ?? '')) settings.notesCleaning = 'markdown';
+  if (settings.obsidianLinkFormat !== 'markdown' && settings.obsidianLinkFormat !== 'raw') settings.obsidianLinkFormat = 'raw';
+  if (settings.obsidianLinkScheme !== 'https') settings.obsidianLinkScheme = 'native';
+  if (!['none','description','url','both'].includes(settings.obsidianLinkPlacement ?? '')) settings.obsidianLinkPlacement = 'both';
   settings.calendars = Array.isArray(data.calendars)
     ? (data.calendars as CalendarMapping[])
     : data.serverUrl

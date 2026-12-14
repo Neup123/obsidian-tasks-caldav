@@ -2,8 +2,8 @@ import { FetchHttpClient } from './fetchHttpClient';
 import * as crypto from 'crypto';
 
 export const NEXTCLOUD = {
-  baseUrl: 'http://localhost:8080',
-  davUrl: 'http://localhost:8080/remote.php/dav',
+  baseUrl: process.env.CALDAV_TEST_NEXTCLOUD_URL ?? 'http://localhost:8080',
+  get davUrl() { return `${this.baseUrl}/remote.php/dav`; },
   username: 'admin',
   password: 'admin',
   get calendarPath() {

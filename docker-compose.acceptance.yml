@@ -1,0 +1,84 @@
+services:
+  radicale:
+    image: tomsquest/docker-radicale
+    environment:
+      # Disable authentication for testing
+      RADICALE_AUTH__TYPE: none
+      RADICALE_RIGHTS__TYPE: owner_only
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5232/.web/"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+
+  vikunja:
+    image: vikunja/vikunja
+    environment:
+      VIKUNJA_SERVICE_PUBLICURL: http://vikunja:3456
+      VIKUNJA_SERVICE_ENABLEREGISTRATION: "true"
+      VIKUNJA_SERVICE_TESTINGTOKEN: ""
+      VIKUNJA_DATABASE_TYPE: sqlite
+      VIKUNJA_DATABASE_PATH: /db/vikunja.db
+    tmpfs:
+      - /db:uid=1000
+      - /app/vikunja/files:uid=1000
+    healthcheck:
+      # `help` exits 0 instantly, before the API/DB is ready; `healthcheck`
+      # actually probes the running API server so `--wait` is meaningful.
+      test: ["CMD", "/app/vikunja/vikunja", "healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  nextcloud:
+    image: nextcloud:stable-apache
+    environment:
+      NEXTCLOUD_ADMIN_USER: admin
+      NEXTCLOUD_ADMIN_PASSWORD: admin
+      SQLITE_DATABASE: nextcloud
+      NEXTCLOUD_TRUSTED_DOMAINS: nextcloud
+    volumes:
+      - nextcloud-data:/var/www/html
+    healthcheck:
+      test: ["CMD", "bash", "-c", "curl -sf http://localhost:80/status.php | grep -q '\"installed\":true'"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 120s
+
+  baikal:
+    build:
+      context: ./test/docker/baikal
+      dockerfile: Dockerfile
+    volumes:
+      - baikal-db:/var/www/baikal/Specific/db
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:80/admin/"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  acceptance:
+    build:
+      context: .
+      dockerfile: test/docker/acceptance.Dockerfile
+    environment:
+      CALDAV_TEST_EXTERNAL_SERVERS: "1"
+      CALDAV_TEST_RADICALE_URL: http://radicale:5232
+      CALDAV_TEST_VIKUNJA_URL: http://vikunja:3456
+      CALDAV_TEST_NEXTCLOUD_URL: http://nextcloud:80
+      CALDAV_TEST_BAIKAL_URL: http://baikal:80
+    depends_on:
+      - radicale
+      - vikunja
+      - nextcloud
+      - baikal
+    command: ["sh", "scripts/run-isolated-acceptance.sh"]
+
+volumes:
+  nextcloud-data:
+  baikal-db:

@@ -8,10 +8,10 @@
  */
 
 const SERVERS = [
-  { name: 'radicale', url: 'http://localhost:5232/.web/' },
-  { name: 'vikunja', url: 'http://localhost:3457/api/v1/info' },
-  { name: 'nextcloud', url: 'http://localhost:8080/status.php' },
-  { name: 'baikal', url: 'http://localhost:8081/admin/' },
+  { name: 'radicale', url: `${process.env.CALDAV_TEST_RADICALE_URL ?? 'http://localhost:5232'}/.web/` },
+  { name: 'vikunja', url: `${process.env.CALDAV_TEST_VIKUNJA_URL ?? 'http://localhost:3457'}/api/v1/info` },
+  { name: 'nextcloud', url: `${process.env.CALDAV_TEST_NEXTCLOUD_URL ?? 'http://localhost:8080'}/status.php` },
+  { name: 'baikal', url: `${process.env.CALDAV_TEST_BAIKAL_URL ?? 'http://localhost:8081'}/admin/` },
 ];
 const TIMEOUT_MS = 2000;
 
@@ -61,6 +61,10 @@ async function main() {
     console.log(`[servers] ${r.name}: ${r.up ? 'running' : 'not reachable'}`);
   }
 
+  if (process.env.CALDAV_TEST_EXTERNAL_SERVERS === '1') {
+    console.error('[servers] External test servers are not ready');
+    process.exit(1);
+  }
   console.log('[servers] Starting via docker compose...');
   const { execSync } = await import('child_process');
   const serviceNames = only ? only : servers.map((s) => s.name).join(' ');

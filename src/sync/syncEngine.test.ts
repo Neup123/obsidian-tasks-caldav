@@ -86,6 +86,7 @@ const mockGetAllTasksWithBody = jest.fn().mockResolvedValue([]);
 const mockFindTaskById = jest.fn().mockReturnValue(null);
 const mockCreateTask = jest.fn().mockResolvedValue(undefined);
 const mockUpdateTaskInVault = jest.fn().mockResolvedValue(undefined);
+const mockStampTaskId = jest.fn().mockResolvedValue(undefined);
 const mockGetTaskId = jest.fn().mockImplementation((task: ObsidianTask) => task.id || null);
 const mockFilterByTag = jest.fn().mockImplementation(
   (inputs: Array<{ task: ObsidianTask }>, syncTag?: string) => {
@@ -113,6 +114,7 @@ jest.mock('../tasks/obsidianTasksWrapper', () => ({
     findTaskById: mockFindTaskById,
     createTask: mockCreateTask,
     updateTaskInVault: mockUpdateTaskInVault,
+    stampTaskId: mockStampTaskId,
     getTaskId: mockGetTaskId,
     filterByTag: mockFilterByTag,
     extractId: mockExtractId,
@@ -171,6 +173,7 @@ describe('SyncEngine', () => {
     mockFindTaskById.mockReturnValue(null);
     mockCreateTask.mockResolvedValue(undefined);
     mockUpdateTaskInVault.mockResolvedValue(undefined);
+    mockStampTaskId.mockResolvedValue(undefined);
     mockGetTaskId.mockImplementation((task: ObsidianTask) => task.id || null);
     mockFilterByTag.mockImplementation(
       (inputs: Array<{ task: ObsidianTask }>, syncTag?: string) => {
@@ -440,7 +443,7 @@ describe('SyncEngine', () => {
       });
       mockGetBaseline.mockReturnValue([{
         uid: '20250101-del',
-        description: 'Task to delete on CalDAV',
+        title: 'Task to delete on CalDAV',
         status: 'TODO',
         dueDate: null,
         startDate: null,
@@ -674,7 +677,7 @@ describe('SyncEngine', () => {
         caldavUidToTaskId: { 'caldav-abc': '20250101-abc' },
       });
 
-      const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings({ autoResolveObsidianWins: true }));
+      const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings({ autoResolveObsidianWins: true, requireManualConflictResolution:false }));
       await engine.initialize();
       const result = await engine.sync({ dryRun: true });
 
@@ -715,7 +718,7 @@ describe('SyncEngine', () => {
         caldavUidToTaskId: { 'caldav-abc': '20250101-abc' },
       });
 
-      const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings({ autoResolveObsidianWins: false }));
+      const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings({ autoResolveObsidianWins: false, requireManualConflictResolution:false }));
       await engine.initialize();
       const result = await engine.sync({ dryRun: true });
 
@@ -741,9 +744,8 @@ describe('SyncEngine', () => {
       const result = await engine.sync();
 
       expect(result.success).toBe(true);
-      expect(mockUpdateTaskInVault).toHaveBeenCalledTimes(1);
-      const newMarkdown = (mockUpdateTaskInVault.mock.calls[0] as [ObsidianTask, string])[1];
-      expect(newMarkdown).toContain('🆔');
+      expect(mockStampTaskId).toHaveBeenCalledTimes(1);
+      expect(mockStampTaskId).toHaveBeenCalledWith(task, expect.stringMatching(/^\d{8}-[0-9a-f]{4,}$/), 'emoji');
     });
 
     it('should not write IDs during dry run', async () => {
@@ -761,7 +763,7 @@ describe('SyncEngine', () => {
       const result = await engine.sync({ dryRun: true });
 
       expect(result.success).toBe(true);
-      expect(mockUpdateTaskInVault).not.toHaveBeenCalled();
+      expect(mockStampTaskId).not.toHaveBeenCalled();
     });
 
     it('should not write IDs for tasks that already have them', async () => {
@@ -778,7 +780,7 @@ describe('SyncEngine', () => {
       await engine.initialize();
       await engine.sync();
 
-      expect(mockUpdateTaskInVault).not.toHaveBeenCalled();
+      expect(mockStampTaskId).not.toHaveBeenCalled();
     });
 
     it('should only write IDs for tasks matching the sync tag', async () => {
@@ -801,11 +803,9 @@ describe('SyncEngine', () => {
       await engine.initialize();
       await engine.sync();
 
-      const writebackCalls = mockUpdateTaskInVault.mock.calls.filter(
-        (call: [ObsidianTask, string]) => call[1].includes('🆔')
-      );
+      const writebackCalls = mockStampTaskId.mock.calls;
       expect(writebackCalls).toHaveLength(1);
-      expect((writebackCalls[0] as [ObsidianTask, string])[0]).toBe(syncedTask);
+      expect((writebackCalls[0] as [ObsidianTask, string, string])[0]).toBe(syncedTask);
     });
   });
 
@@ -1097,7 +1097,7 @@ describe('SyncEngine', () => {
     it('should update existing task in vault when CalDAV has changes', async () => {
       const baseline = {
         uid: '20250101-abc',
-        description: 'Original task',
+        title: 'Original task',
         status: 'TODO' as const,
         dueDate: null,
         startDate: null,
@@ -1127,7 +1127,7 @@ describe('SyncEngine', () => {
       });
       mockFindTaskById.mockReturnValue(obsTask);
 
-      const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings());
+      const engine = new SyncEngine(new App(), makeCalendarMapping({obsidianTag:'sync'}), makeSettings());
       await engine.initialize();
       const result = await engine.sync();
 
@@ -1140,7 +1140,7 @@ describe('SyncEngine', () => {
     it('should use toggle command when CalDAV marks task as done', async () => {
       const baseline = {
         uid: '20250101-abc',
-        description: 'Task to complete',
+        title: 'Task to complete',
         status: 'TODO' as const,
         dueDate: '2025-07-01',
         startDate: null,
@@ -1156,6 +1156,7 @@ describe('SyncEngine', () => {
         description: 'Task to complete',
         id: '20250101-abc',
         tags: ['#sync'],
+        dueDate: { format: () => '2025-07-01' } as unknown as ObsidianTask['dueDate'],
         originalMarkdown: '- [ ] Task to complete 📅 2025-07-01 🆔 20250101-abc #sync',
       });
 
@@ -1180,7 +1181,7 @@ describe('SyncEngine', () => {
       });
       mockFindTaskById.mockReturnValue(obsTask);
 
-      const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings());
+      const engine = new SyncEngine(new App(), makeCalendarMapping({obsidianTag:'sync'}), makeSettings());
       await engine.initialize();
       const result = await engine.sync();
 
@@ -1402,6 +1403,7 @@ describe('SyncEngine', () => {
         description: 'Recurring task',
         id: 'task-001',
         tags: ['#sync'],
+        dueDate: { format: () => '2025-07-01' } as unknown as ObsidianTask['dueDate'],
         originalMarkdown: '- [ ] Recurring task 📅 2025-07-01 🔁 every week 🆔 task-001 #sync',
         recurrence: { toText: () => 'every week' } as ObsidianTask['recurrence'],
       });
@@ -1437,7 +1439,7 @@ describe('SyncEngine', () => {
           '- [x] Recurring task 📅 2025-07-01 ✅ 2025-07-15 🆔 task-001 #sync\n- [ ] Recurring task 📅 2025-07-08 🔁 every week 🆔 task-002 #sync',
       );
 
-      const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings());
+      const engine = new SyncEngine(new App(), makeCalendarMapping({obsidianTag:'sync'}), makeSettings());
       await engine.initialize();
       const result = await engine.sync();
 
@@ -1582,7 +1584,7 @@ describe('SyncEngine', () => {
       });
       mockFindTaskById.mockReturnValue(obsTask);
 
-      const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings());
+      const engine = new SyncEngine(new App(), makeCalendarMapping({obsidianTag:'sync'}), makeSettings());
       await engine.initialize();
       const result = await engine.sync();
 
@@ -1726,7 +1728,7 @@ describe('SyncEngine', () => {
       });
       mockFindTaskById.mockReturnValue(obsTask);
 
-      const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings());
+      const engine = new SyncEngine(new App(), makeCalendarMapping({obsidianTag:'sync'}), makeSettings());
       await engine.initialize();
       const result = await engine.sync();
 
@@ -1918,7 +1920,7 @@ describe('SyncEngine', () => {
       const engine = new SyncEngine(
         new App(),
         makeCalendarMapping({ syncDirection: 'pull' }),
-        makeSettings({ autoResolveObsidianWins: true }),
+        makeSettings({ autoResolveObsidianWins: true, requireManualConflictResolution:false }),
       );
       await engine.initialize();
       const result = await engine.sync({ dryRun: true });
@@ -1983,10 +1985,22 @@ describe('SyncEngine', () => {
       const result = await engine.sync();
 
       expect(result.success).toBe(false);
-      const stamped = mockUpdateTaskInVault.mock.calls
-        .filter(([, content]) => typeof content === 'string' && content.includes('🆔 '));
+      const stamped = mockStampTaskId.mock.calls;
       expect(stamped).toHaveLength(1);
     });
+  });
+
+  it('does not push a new VTODO if the local ID stamp fails', async () => {
+    mockGetAllTasksWithBody.mockResolvedValue(withBody(makeObsidianTask({
+      id: '', description: 'Unstamped', originalMarkdown: '- [ ] Unstamped',
+    })));
+    mockStampTaskId.mockRejectedValue(new Error('Source changed'));
+    const engine = new SyncEngine(new App(), makeCalendarMapping(), makeSettings());
+    await engine.initialize();
+    const result = await engine.sync();
+    expect(result.success).toBe(false);
+    expect(mockCreateVTODO).not.toHaveBeenCalled();
+    expect(mockSave).not.toHaveBeenCalled();
   });
 
   describe('sync progress reporting', () => {
@@ -2016,4 +2030,24 @@ describe('SyncEngine', () => {
       expect(updates[updates.length - 1]).toEqual({ pullDone: 1, pullTotal: 1, pushDone: 1, pushTotal: 1 });
     });
   });
+
+  describe('manual conflict baseline safety',()=>{
+  it('holds a conflicted task, preserves its baseline and applies an explicit choice',async()=>{
+    const base:CommonTask={uid:'20250101-abc',title:'Original',status:'TODO',dueDate:null,startDate:null,scheduledDate:null,completedDate:null,priority:'none',tags:[],recurrenceRule:'',body:''};
+    mockGetAllTasksWithBody.mockResolvedValue(withBody(makeObsidianTask({description:'Local',id:base.uid,originalMarkdown:'- [ ] Local 🆔 20250101-abc #sync'})));
+    mockFetchVTODOs.mockResolvedValue([makeCalObj('caldav-abc','Remote')]);
+    mockGetBaseline.mockReturnValue([base]);
+    mockGetIdMapping.mockReturnValue({taskIdToCaldavUid:{[base.uid]:'caldav-abc'},caldavUidToTaskId:{'caldav-abc':base.uid}});
+    const engine=new SyncEngine(new App(),makeCalendarMapping({obsidianTag:'sync'}),makeSettings({requireManualConflictResolution:true}));
+    await engine.initialize();
+    const held=await engine.sync();
+    expect(held.details.conflictDetails[0]).toMatchObject({uid:base.uid,unresolved:true});
+    expect(held.details.toCalDAV).toEqual([]);expect(held.details.toObsidian).toEqual([]);
+    expect(mockSetBaseline).toHaveBeenLastCalledWith([base]);
+    const conflict=held.details.conflictDetails[0];
+    const decided=await engine.sync({dryRun:true,decisions:{[base.uid]:{key:conflict.decisionKey!,choice:'caldav-wins'}}});
+    expect(decided.details.toObsidian[0].task.title).toBe('Remote');
+  });
+});
+
 });

@@ -1,3 +1,8 @@
+import type { ObsidianLinkFormat, ObsidianLinkScheme, ObsidianLinkPlacement } from './utils/obsidianDescriptionLink';
+import type { TaskSource } from './tasks/taskSource';
+import { DEFAULT_COMMENT_PLACEMENT, type CommentPlacement } from './utils/commentPlacement';
+import type { NotesCleaning } from './utils/outboundText';
+
 export type SyncDirection = 'bidirectional' | 'pull' | 'push';
 
 export interface CalendarMapping {
@@ -27,14 +32,24 @@ export interface CalendarMapping {
 
 export interface CalDAVSettings {
   calendars: CalendarMapping[];
+  taskSource?: TaskSource;
+  /** Opt in to exporting project status, tags and custom field values. */
+  includeAbyssProjectFields?: boolean;
   syncInterval: number;
   newTasksDestination: string;
   newTasksSection?: string;
   requireManualConflictResolution: boolean;
+  commentConflictPolicy?: 'manual'|'description-wins'|'comment-wins';
   autoResolveObsidianWins: boolean;
   syncCompletedTasks: boolean;
   deleteBehavior: 'ask' | 'deleteCalDAV' | 'deleteObsidian' | 'keepBoth';
   includeObsidianLink: boolean;
+  obsidianLinkFormat?: ObsidianLinkFormat;
+  obsidianLinkScheme?: ObsidianLinkScheme;
+  obsidianLinkPlacement?: ObsidianLinkPlacement;
+  notesCleaning?: NotesCleaning;
+  includeLinkedContext?: boolean;
+  commentPlacement?: CommentPlacement;
   showAutoSyncNotifications: boolean;
   /**
    * Keep passwords inside data.json instead of Obsidian's secret storage.
@@ -52,14 +67,22 @@ export interface CalDAVSettings {
 
 export const DEFAULT_CALDAV_SETTINGS: CalDAVSettings = {
   calendars: [],
+  taskSource: 'auto',
   syncInterval: 5,
   newTasksDestination: 'Inbox.md',
   newTasksSection: undefined,
   requireManualConflictResolution: true,
+  commentConflictPolicy: 'manual',
   autoResolveObsidianWins: false,
   syncCompletedTasks: false,
   deleteBehavior: 'ask',
   includeObsidianLink: false,
+  obsidianLinkFormat: 'raw',
+  obsidianLinkScheme: 'native',
+  obsidianLinkPlacement: 'both',
+  notesCleaning: 'markdown',
+  includeLinkedContext: false,
+  commentPlacement: DEFAULT_COMMENT_PLACEMENT,
   showAutoSyncNotifications: false,
 };
 

@@ -65,7 +65,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  await cleanup();
+  if (cleanup) await cleanup();
 });
 
 describe('Baïkal: principal discovery (issue #71)', () => {

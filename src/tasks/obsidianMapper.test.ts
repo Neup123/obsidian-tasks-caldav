@@ -163,6 +163,12 @@ describe('ObsidianMapper', () => {
         .toBe('- [x] Test task 🆔 test-id #sync');
     });
 
+    it('writes a priority in both Tasks formats', () => {
+      const task = {...baseTask, priority: 'highest' as const};
+      expect(mapper.toMarkdown(task, 'sync', 'emoji')).toContain('🔺');
+      expect(mapper.toMarkdown(task, 'sync', 'dataview')).toContain('[priority:: highest]');
+    });
+
     it('should include all dates in correct order', () => {
       const task: CommonTask = {
         ...baseTask, status: 'DONE',

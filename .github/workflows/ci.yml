@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, integration, 'feat/**']
   pull_request:
-    branches: [master]
+    branches: [master, integration]
 
 permissions:
   contents: read
@@ -25,8 +25,24 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Type check
-        run: tsc -noEmit -skipLibCheck
+      - name: Production build and type check
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+      - name: Offline unit suite (no CalDAV service)
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+
+      - name: Upload live-test candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: tasks-caldav-sync-candidate
+          path: |
+            main.js
+            manifest.json
+            styles.css
+          if-no-files-found: error
+          retention-days: 14
 
   test-core:
     runs-on: ubuntu-latest

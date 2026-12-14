@@ -227,10 +227,10 @@ describe('VTODOMapper - pure functions for VTODO<->Task conversion', () => {
         expect(vtodo).toContain('URL:obsidian://open?vault=Notes&file=Tasks.md');
       });
 
-      it('should prepend obsidian link to DESCRIPTION when obsidianUrl is set and body exists', () => {
+      it('should append obsidian link to DESCRIPTION when obsidianUrl is set and body exists', () => {
         const task = { ...baseTask, obsidianUrl: 'obsidian://open?vault=Notes&file=Tasks.md', body: 'My notes' };
         const vtodo = mapper.taskToVTODO(task, 'url-test-2');
-        expect(vtodo).toContain('DESCRIPTION:obsidian://open?vault=Notes&file=Tasks.md\\n\\nMy notes');
+        expect(new ICAL.Component(ICAL.parse(vtodo) as unknown[]).getFirstSubcomponent('vtodo')?.getFirstPropertyValue('description')).toBe('My notes\n\n' + task.obsidianUrl);
       });
 
       it('should set DESCRIPTION to obsidian link when obsidianUrl is set and body is empty', () => {
@@ -1282,7 +1282,7 @@ END:VTODO`;
       const vtodoString = mapper.taskToVTODO(outboundTask, 'roundtrip-1');
 
       expect(vtodoString).toContain('URL:obsidian://open?vault=Work&file=Meetings%2Fstandup.md');
-      expect(vtodoString).toMatch(/DESCRIPTION:.*obsidian:\/\/open/);
+      expect(new ICAL.Component(ICAL.parse(vtodoString) as unknown[]).getFirstSubcomponent('vtodo')?.getFirstPropertyValue('description')).toBe(originalBody + '\n\n' + obsidianUrl);
 
       const vtodo: CalendarObject = { url: '/cal/roundtrip.ics', data: vtodoString };
       const parsed = mapper.vtodoToTask(vtodo);
@@ -1541,6 +1541,15 @@ END:VTODO`;
         expect(parseVTODO(out).getFirstPropertyValue('status')).toBe('NEEDS-ACTION');
       });
 
+      it.each(['COMPLETED', 'CANCELLED'])('reopens %s without stale completion or progress', status => {
+        const existing = serverVTODO(['STATUS:' + status, 'PERCENT-COMPLETE:100', 'COMPLETED:20260301T000000Z']);
+        const out = mapper.taskToVTODO(openTask, 'foreign-uid', existing);
+        const vtodo = parseVTODO(out);
+        expect(vtodo.getFirstPropertyValue('status')).toBe('NEEDS-ACTION');
+        expect(vtodo.getFirstPropertyValue('percent-complete')).toBeNull();
+        expect(vtodo.getFirstPropertyValue('completed')).toBeNull();
+      });
+
       it('overrides STATUS to COMPLETED on a terminal DONE transition', () => {
         const existing = serverVTODO(['STATUS:IN-PROCESS']);
         const done = { ...openTask, status: 'DONE' as const, completedDate: '2026-03-01' };
@@ -1646,5 +1655,30 @@ END:VTODO`;
         expect(parseVTODO(out).getFirstProperty('dtstart')).toBeNull();
       });
     });
+  });
+});
+
+describe('parent RELATED-TO mapping', () => {
+  const mapper = new VTODOMapper();
+  const base = {
+    title: 'Child', status: 'TODO' as const, dueDate: null, startDate: null,
+    scheduledDate: null, completedDate: null, priority: 'none' as const,
+    tags: [], recurrenceRule: '', body: '',
+  };
+  const parse = (data: string) => mapper.vtodoToTask({data, url: ''});
+  it('writes and reads a parent, re-parents, and removes only the parent relation', () => {
+    const fresh = mapper.taskToVTODO({...base, parentUid: 'parent-a'}, 'child');
+    expect(parse(fresh).parentUid).toBe('parent-a');
+    const withSibling = fresh.replace('END:VTODO', 'RELATED-TO;RELTYPE=SIBLING:sibling\r\nEND:VTODO');
+    const changed = mapper.taskToVTODO({...base, parentUid: 'parent-b'}, 'child', withSibling);
+    expect(parse(changed).parentUid).toBe('parent-b');
+    expect(changed).not.toContain('parent-a');
+    const detached = mapper.taskToVTODO({...base, parentUid: null}, 'child', changed);
+    expect(parse(detached).parentUid).toBeUndefined();
+    expect(detached).toContain('RELATED-TO;RELTYPE=SIBLING:sibling');
+  });
+  it('reads RFC 5545 default parent and ignores CHILD', () => {
+    const fresh = mapper.taskToVTODO(base, 'child').replace('END:VTODO', 'RELATED-TO;RELTYPE=CHILD:grandchild\r\nRELATED-TO:parent\r\nEND:VTODO');
+    expect(parse(fresh).parentUid).toBe('parent');
   });
 });
