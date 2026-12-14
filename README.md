@@ -2,7 +2,7 @@
 
 Bidirectional sync between [obsidian-tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) and any CalDAV server (Nextcloud, Radicale, Baïkal, Fastmail, etc.).
 
-Works with the [obsidian-tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) plugin — syncs task status, dates, priorities, recurrence, tags, and notes as standard VTODO items.
+Works with [Obsidian Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) or [Abyss Tasks](https://github.com/flowing-abyss/obsidian-abyss-tasks) (API v1) — syncs task status, dates, priorities, recurrence, tags, and notes as standard VTODO items.
 
 ![Demo](docs/demo.gif)
 
@@ -23,14 +23,16 @@ Works with the [obsidian-tasks](https://github.com/obsidian-tasks-group/obsidian
 ## Requirements
 
 - Obsidian v1.8.7+
-- [obsidian-tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) plugin (must be installed and enabled)
+- Either [Obsidian Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) or [Abyss Tasks](https://github.com/flowing-abyss/obsidian-abyss-tasks) (2.4.0+ with API v1), installed and enabled
 - A CalDAV server with VTODO support
 
 ## Installation
 
-### From Community Plugins (recommended)
+This fork is released independently from the upstream plugin. To install this fork, use BRAT or download its release files manually. It retains the existing plugin ID `tasks-caldav-sync` to preserve settings and sync state; do not install both editions side by side or allow the community updater to replace the fork. Back up the vault, disable the plugin, replace only `main.js`, `manifest.json` and `styles.css`, retain `data.json`, `.caldav-sync/` at the vault root and all task IDs, then enable and preview sync.
 
-Available in the [Obsidian community plugin directory](https://community.obsidian.md/plugins/tasks-caldav-sync):
+### Original upstream plugin (Community Plugins)
+
+The original upstream plugin is available in the [Obsidian community plugin directory](https://community.obsidian.md/plugins/tasks-caldav-sync):
 
 1. Open Settings → Community plugins → **Browse**
 2. Search for "Tasks CalDAV Sync"
@@ -40,14 +42,14 @@ Available in the [Obsidian community plugin directory](https://community.obsidia
 
 1. Install the [BRAT plugin](https://tfthacker.com/brat-quick-guide)
 2. Open BRAT settings → **Add Beta Plugin**
-3. Enter `josecoelho/obsidian-tasks-caldav` and click **Add Plugin**
+3. Enter `Neup123/obsidian-tasks-caldav` and click **Add Plugin**
 4. Enable "Tasks CalDAV Sync" in Settings → Community Plugins
 
 BRAT will also handle future updates automatically.
 
 ### Manual
 
-1. Download `main.js`, `manifest.json`, and `styles.css` (if present) from the [latest release](https://github.com/josecoelho/obsidian-tasks-caldav/releases)
+1. Download `main.js`, `manifest.json`, and `styles.css` (if present) from the [latest release](https://github.com/Neup123/obsidian-tasks-caldav/releases)
 2. Create `VaultFolder/.obsidian/plugins/obsidian-tasks-caldav/`
 3. Copy the downloaded files into that folder
 4. Restart Obsidian and enable the plugin in Settings → Community Plugins

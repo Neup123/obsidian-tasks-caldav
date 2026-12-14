@@ -1,0 +1,54 @@
+name: Fork release
+on:
+  push:
+    branches: [integration]
+    paths: [manifest.json]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Neup123/obsidian-tasks-caldav'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run test:unit -- --runInBand
+      - run: node -e "const f=require('./manifest.json'),p=require('./package.json'),l=require('./package-lock.json');if(f.version!==p.version||p.version!==l.version||l.version!==l.packages[''].version)process.exit(1)"
+  tag:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: echo "version=$(node -p "require('./manifest.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Create immutable release candidate tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            test "$(git ls-remote origin "refs/tags/$VERSION" | cut -f1)" = "$TARGET"
+          else
+            gh release create "$VERSION" --target "$TARGET" --title "Tasks CalDAV Sync fork $VERSION" --notes-file "docs/fork-release-$VERSION.md" --prerelease
+          fi
+  publish:
+    needs: tag
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.version }}
